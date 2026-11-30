@@ -1869,9 +1869,21 @@ async function openReview(options = {}) {
     return;
   }
 
-  reviewQueue = shuffle(phrases);
+  // Due phrases (new or whose scheduled date has arrived) come first;
+  // ones scheduled for the future are left out entirely - unless that
+  // would leave an empty queue, in which case fall back to the full set
+  // rather than show nothing when the user explicitly opened Powtorka.
+  const due = phrases.filter((p) => isSrsDueOrNew(p.srs));
+  reviewQueue = due.length > 0 ? shuffle(due) : shuffle(phrases);
   reviewIndex = 0;
   renderReviewPrompt(card);
+}
+
+/** Mirrors srs.js isDueOrNew() - kept in sync by hand since the client has
+ * no import mechanism for the server's srs.js module. */
+function isSrsDueOrNew(srs) {
+  if (!srs || srs.status === "new") return true;
+  return srs.nextReviewAt <= Date.now();
 }
 
 /** Backward navigation across the whole saved set — without this, Powtorka
@@ -1957,22 +1969,47 @@ function renderReviewAnswer(card) {
     ${explainFieldsHtml(p)}
     <div class="modal-actions">
       <button class="btn-secondary btn-review-pronounce">🎤 Cwicz wymowe</button>
-      <button class="btn-remember btn-review-next">${hasNext ? "Nastepna →" : "Zakoncz powtorke"}</button>
+    </div>
+    <p class="review-rating-prompt">Jak dobrze to pamietales?</p>
+    <div class="modal-actions review-rating-row">
+      <button class="btn-rating btn-rating-forgot" data-rating="forgot">Nie pamietam</button>
+      <button class="btn-rating btn-rating-hard" data-rating="hard">Z trudem</button>
+      <button class="btn-rating btn-rating-good" data-rating="good">Pamietam</button>
+    </div>
+    <div class="modal-actions">
       <button class="btn-close">Zamknij</button>
     </div>
   `;
   card.querySelector(".btn-close").addEventListener("click", () => card.closest(".modal-overlay").remove());
-  card.querySelector(".btn-review-next").addEventListener("click", () => {
-    if (hasNext) {
-      reviewIndex++;
-      renderReviewPrompt(card);
-    } else {
-      card.closest(".modal-overlay").remove();
-    }
+  card.querySelectorAll(".btn-rating").forEach((btn) => {
+    btn.addEventListener("click", () => handleReviewRating(card, p, btn.dataset.rating, hasNext));
   });
   card.querySelector(".btn-review-pronounce").addEventListener("click", () => openPronunciationPractice(p));
   wireReviewNav(card);
   wireClipAudioElements(card);
+}
+
+/** Records Powtorka's self-assessment via the same endpoint Trening's
+ * quiz answers use (see server.js POST /api/training/:id/attempt) - the
+ * only difference is the `rating` field instead of `correct`/`answerText`,
+ * since there's no objectively-right answer to check here. */
+async function handleReviewRating(card, p, rating, hasNext) {
+  card.querySelectorAll(".btn-rating").forEach((btn) => (btn.disabled = true));
+  try {
+    await fetch(`/api/training/${p.id}/attempt`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: getUserId(), rating }),
+    });
+  } catch {
+    // Best-effort - never block moving on to the next card over this.
+  }
+  if (hasNext) {
+    reviewIndex++;
+    renderReviewPrompt(card);
+  } else {
+    card.closest(".modal-overlay").remove();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2208,11 +2245,14 @@ async function openTrening() {
     return;
   }
 
-  // Phrases never answered correctly twice in a row (new, or still "needs
-  // review") come first - mastered ones are what Powtorka already keeps
-  // alive, Trening's job is closing gaps, not re-testing what's stuck.
-  const notMastered = phrases.filter((p) => !p.trainingStats?.mastered);
-  trainingQueue = shuffle(notMastered.length > 0 ? notMastered : phrases);
+  // Due phrases (new, or whose scheduled SRS date has arrived) come
+  // first - comfortably-mastered or future-scheduled ones are what
+  // Powtorka already keeps on its own schedule; Trening's job is closing
+  // gaps, not re-testing what's not due yet. Falls back to the full set
+  // if nothing is due, same as before, so an explicit Trening session
+  // never comes up empty.
+  const due = phrases.filter((p) => isSrsDueOrNew(p.srs));
+  trainingQueue = shuffle(due.length > 0 ? due : phrases);
   trainingIndex = 0;
   trainingSessionCorrect = 0;
   renderTrainingQuestion(card);

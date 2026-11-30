@@ -11,6 +11,7 @@ const { CLIPS_DIR, saveClip, deleteClip, pcm16ToWav } = require("./clips");
 const { listContent, upsertContent } = require("./userContent");
 const { getPreferences, savePreferences } = require("./preferences");
 const { logEvent } = require("./analytics");
+const { ensureSrs, applySrsRating, isDueOrNew } = require("./srs");
 const { getYouTubeCaptions } = require("./youtubeCaptions");
 const { searchYouTube, isConfigured: youtubeSearchConfigured } = require("./youtubeSearch");
 
@@ -128,12 +129,20 @@ app.post("/api/explain", async (req, res) => {
   }
 });
 
+// Attaches a computed `srs` field for phrases that don't have one yet
+// (old data, from before the SRS field existed) - read-only here, not
+// persisted; it's written to disk the first time the phrase is actually
+// rated, in POST /api/training/:id/attempt below.
+function withSrs(phrase) {
+  return { ...phrase, srs: ensureSrs(phrase) };
+}
+
 app.get("/api/phrases", (req, res) => {
   const userId = req.query.userId;
   if (!userId || typeof userId !== "string") {
     return res.status(400).json({ error: "Brak userId." });
   }
-  res.json(listPhrases(userId));
+  res.json(listPhrases(userId).map(withSrs));
 });
 
 app.post("/api/phrases", (req, res) => {
@@ -262,7 +271,11 @@ app.get("/api/training", (req, res) => {
   if (!userId || typeof userId !== "string") {
     return res.status(400).json({ error: "Brak userId." });
   }
-  res.json(listPhrases(userId).filter((p) => p.exerciseStatus === "ready" && p.exercise));
+  res.json(
+    listPhrases(userId)
+      .filter((p) => p.exerciseStatus === "ready" && p.exercise)
+      .map(withSrs)
+  );
 });
 
 /**
@@ -271,27 +284,37 @@ app.get("/api/training", (req, res) => {
  * "punkty za wiedze, nie za klikanie" rule) and today's running tally.
  */
 app.post("/api/training/:id/attempt", (req, res) => {
-  const { userId, correct, answerText } = req.body || {};
+  const { userId, correct, answerText, rating } = req.body || {};
   if (!userId || typeof userId !== "string") {
     return res.status(400).json({ error: "Brak userId." });
   }
   const phrase = listPhrases(userId).find((p) => p.id === req.params.id);
   if (!phrase) return res.status(404).json({ error: "Nie znaleziono." });
 
-  // Two shapes: the existing multiple-choice path already knows the
+  // Three shapes: the existing multiple-choice path already knows the
   // answer client-side (the options came from us) and just reports it;
   // the production-check path (free-typed text, see
   // GET /api/training/:id/production) can't be trusted client-side, so
   // the server grades it itself against the phrase and the model's own
-  // accepted variants.
+  // accepted variants; Powtorka's self-assessment (see srs.js) has no
+  // objectively-right answer at all, so it reports a rating directly.
   let isCorrect;
-  if (typeof answerText === "string") {
+  let srsRating;
+  if (typeof rating === "string") {
+    if (!["forgot", "hard", "good"].includes(rating)) {
+      return res.status(400).json({ error: "Nieprawidlowy rating." });
+    }
+    srsRating = rating;
+    isCorrect = rating !== "forgot";
+  } else if (typeof answerText === "string") {
     const candidates = [phrase.phrase, ...(phrase.productionCheck?.acceptableAnswers || [])];
     isCorrect = candidates.some((c) => answerMatches(c, answerText));
+    srsRating = isCorrect ? "good" : "forgot";
   } else if (typeof correct === "boolean") {
     isCorrect = correct;
+    srsRating = isCorrect ? "good" : "forgot";
   } else {
-    return res.status(400).json({ error: "Brak correct lub answerText." });
+    return res.status(400).json({ error: "Brak correct, answerText lub rating." });
   }
 
   const prev = phrase.trainingStats || { attempts: 0, correct: 0, correctStreak: 0, mastered: false };
@@ -304,9 +327,10 @@ app.post("/api/training/:id/attempt", (req, res) => {
     lastResult: isCorrect ? "correct" : "incorrect",
     lastAttemptAt: Date.now(),
   };
-  const updated = updatePhrase(userId, req.params.id, { trainingStats });
+  const srs = applySrsRating(ensureSrs(phrase), srsRating);
+  const updated = updatePhrase(userId, req.params.id, { trainingStats, srs });
   logAttempt(userId, isCorrect);
-  res.json({ correct: isCorrect, trainingStats: updated.trainingStats });
+  res.json({ correct: isCorrect, trainingStats: updated.trainingStats, srs: updated.srs });
 });
 
 /**
@@ -397,7 +421,7 @@ app.get("/api/training/progress", (req, res) => {
     return res.status(400).json({ error: "Brak userId." });
   }
   const all = listPhrases(userId);
-  const ready = all.filter((p) => p.exerciseStatus === "ready" && p.exercise);
+  const ready = all.filter((p) => p.exerciseStatus === "ready" && p.exercise).map(withSrs);
   // Pronunciation practice isn't gated on exerciseStatus like Trening is -
   // it works on any saved phrase - so this is measured over the full set,
   // not just the Trening-ready subset above.
@@ -407,12 +431,20 @@ app.get("/api/training/progress", (req, res) => {
         pronunciationAttempted.reduce((sum, p) => sum + p.pronunciationStats.bestScore, 0) / pronunciationAttempted.length
       )
     : null;
+
+  const now = Date.now();
+  // Field names below are unchanged from before the SRS redesign - only
+  // the computation behind them changed. `mastered` now excludes a
+  // mastered phrase whose periodic check has come due (it surfaces under
+  // `needsReview` instead, same as any other due phrase); `scheduled` is
+  // new, additive, and doesn't replace anything.
   res.json({
     today: getTodayStats(userId),
-    mastered: ready.filter((p) => p.trainingStats?.mastered).length,
-    needsReview: ready.filter((p) => p.trainingStats?.attempts > 0 && !p.trainingStats?.mastered).length,
-    fresh: ready.filter((p) => !p.trainingStats || p.trainingStats.attempts === 0).length,
+    mastered: ready.filter((p) => p.srs.status === "mastered" && p.srs.nextReviewAt > now).length,
+    needsReview: ready.filter((p) => p.srs.status !== "new" && p.srs.nextReviewAt <= now).length,
+    fresh: ready.filter((p) => p.srs.status === "new").length,
     total: ready.length,
+    scheduled: ready.filter((p) => p.srs.status === "learning" && p.srs.nextReviewAt > now).length,
     pronunciationAvgBest,
     pronunciationPracticed: pronunciationAttempted.length,
   });
