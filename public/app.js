@@ -1148,6 +1148,20 @@ function generateUuid() {
   });
 }
 
+// Pre-fills the target-language select with the one answer onboarding
+// actually asks for (see public/landing.html's "target-lang" step) - the
+// only onboarding preference the app currently reads back. Best-effort:
+// if the request fails, or the saved code isn't one of our options, the
+// select just keeps its own default.
+fetch(`/api/preferences?userId=${encodeURIComponent(getUserId())}`)
+  .then((res) => (res.ok ? res.json() : null))
+  .then((prefs) => {
+    if (!prefs?.targetLang) return;
+    const hasOption = [...targetLangInput.options].some((opt) => opt.value === prefs.targetLang);
+    if (hasOption) targetLangInput.value = prefs.targetLang;
+  })
+  .catch(() => {});
+
 function currentSourceMeta() {
   return {
     sourceLabel: selectedPlatform === "youtube" ? "YouTube" : selectedPlatform === "spotify" ? "Spotify" : "",
