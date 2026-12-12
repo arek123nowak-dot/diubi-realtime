@@ -19,6 +19,7 @@ const mojaNaukaBtn = document.getElementById("mojaNaukaBtn");
 const backToStartBtn = document.getElementById("backToStartBtn");
 const returnCard = document.getElementById("returnCard");
 const spotifyHint = document.getElementById("spotifyHint");
+const newTabHint = document.getElementById("newTabHint");
 const sourceSearchRow = document.getElementById("sourceSearchRow");
 const sourceSearchInput = document.getElementById("sourceSearchInput");
 const sourceSearchBtn = document.getElementById("sourceSearchBtn");
@@ -121,21 +122,32 @@ loadSourceBtn?.addEventListener("click", loadSource);
 sourceUrlInput?.addEventListener("keydown", (e) => {
   if (e.key === "Enter") loadSource();
 });
+const SOURCE_PLACEHOLDERS = {
+  spotify: "Wklej link do odcinka Spotify...",
+  facebook: "Wklej link do filmu/Relki na Facebooku...",
+  other: "Wklej dowolny link do materialu...",
+};
+
 sourceBtns.forEach((btn) => {
   btn.addEventListener("click", () => {
     selectedPlatform = btn.dataset.platform;
     sourceBtns.forEach((b) => b.classList.toggle("selected", b === btn));
     sourceInputRow.classList.add("visible");
-    sourceUrlInput.placeholder =
-      selectedPlatform === "spotify" ? "Wklej link do odcinka Spotify..." : "Wklej link do filmu YouTube...";
+    sourceUrlInput.placeholder = SOURCE_PLACEHOLDERS[selectedPlatform] || "Wklej link do filmu YouTube...";
     sourceUrlInput.focus();
     // Spotify's free embed only plays a 30s preview unless the viewer is
     // logged into Premium inside the widget itself - nothing DIUBI's code
     // can change, so the only honest fix is telling people upfront instead
     // of letting it cut off mid-sentence with no explanation.
     spotifyHint.classList.toggle("visible", selectedPlatform === "spotify");
+    // Facebook/"other" don't get an inline embed at all (see loadSource) -
+    // Facebook especially often refuses the public embed plugin outright
+    // for Relki, so rather than show a broken iframe, both just open the
+    // link in a new tab and rely on the same two-tab capture flow that
+    // already exists for plain Start with no picked source.
+    newTabHint.classList.toggle("visible", selectedPlatform === "facebook" || selectedPlatform === "other");
     // Search-inside-DIUBI only exists for YouTube so far (see
-    // /api/youtube-search) - Spotify keeps the plain paste-a-link flow.
+    // /api/youtube-search) - everything else keeps the plain paste-a-link flow.
     const showSearch = selectedPlatform === "youtube";
     sourceSearchRow.classList.toggle("visible", showSearch);
     sourceSearchResults.innerHTML = "";
@@ -213,6 +225,43 @@ function loadSource() {
   // the empty picker.
   stopCaptionsPlayback();
   collapseSourcePicker();
+
+  if (selectedPlatform === "facebook" || selectedPlatform === "other") {
+    // No inline embed attempt here on purpose - Facebook's public embed
+    // plugin commonly refuses Relki outright (the exact case that prompted
+    // this), and "other" covers sources with no embed support at all. The
+    // reliable path is the same one plain Start already uses for "I already
+    // have audio playing in some other tab": open it, then let the user
+    // click Start themselves and pick that tab in the browser's own
+    // capture picker. Not calling start() automatically here - that picker
+    // needs a fresh user gesture, and window.open() shifting focus to the
+    // new tab is exactly the kind of thing that can break it.
+    let label = selectedPlatform === "facebook" ? "Facebook" : "Inne zrodlo";
+    try {
+      if (selectedPlatform === "other") label = new URL(url).hostname.replace(/^www\./, "");
+    } catch {
+      // Not a valid absolute URL - keep the generic label, still let them open it.
+    }
+    playerWrap.innerHTML = "";
+    playerWrap.className = "player-wrap";
+    playerPlatform = selectedPlatform;
+    currentContent = { contentId: url, source: selectedPlatform, url, title: label, thumbnail: "" };
+    // Android's WebView has no multi-window/tab concept (window.open() is a
+    // no-op there without native support DIUBI doesn't set up) and native
+    // capture there listens to system audio output anyway, not a specific
+    // tab - so the native shell gets an explicit "open this in whatever app
+    // handles it" call instead of a browser tab, see MainActivity.kt
+    // JsBridge.openExternalUrl. On desktop/mobile web, window.open() is the
+    // right call since getDisplayMedia's picker works at the tab level.
+    if (window.DiubiNative && typeof window.DiubiNative.openExternalUrl === "function") {
+      window.DiubiNative.openExternalUrl(url);
+      setStatus(`Otworzylem material (${label}) w innej aplikacji. Odtworz go tam, wroc do DIUBI, kliknij Start i zezwol na przechwytywanie dzwieku.`);
+    } else {
+      window.open(url, "_blank", "noopener");
+      setStatus(`Otworzylem material (${label}) w nowej karcie. Przelacz sie tam, odtworz go, a potem wroc tutaj, kliknij Start i wybierz te karte do nasluchu.`);
+    }
+    return;
+  }
 
   if (selectedPlatform === "youtube") {
     const videoId = extractYouTubeId(url);
@@ -1015,13 +1064,20 @@ function diubiCaptureError(message) {
 }
 
 // Called from android-app/'s MainActivity when the user shares a link
-// ("Udostepnij") from the YouTube app, a browser, etc. straight into DIUBI,
+// ("Udostepnij"/"Otworz za pomoca") from another app straight into DIUBI,
 // instead of copy-pasting it into sourceUrlInput by hand. `text` is the raw
-// shared text - often has extra words around the link - which is fine,
-// extractYouTubeId() already searches anywhere in the string, not just at
-// the start.
+// shared text - often has extra words around the link for a SEND share,
+// clean for a VIEW open - which is fine, extractYouTubeId() already
+// searches anywhere in the string, not just at the start.
+function detectSharedPlatform(text) {
+  if (/spotify\.com/i.test(text)) return "spotify";
+  if (/(?:facebook\.com|fb\.watch)/i.test(text)) return "facebook";
+  if (/(?:youtube\.com|youtu\.be)/i.test(text)) return "youtube";
+  return "other";
+}
+
 function diubiSetSourceUrl(text) {
-  const platform = /spotify\.com/i.test(text) ? "spotify" : "youtube";
+  const platform = detectSharedPlatform(text);
   const btn = Array.from(sourceBtns).find((b) => b.dataset.platform === platform);
   if (btn) btn.click(); // reuses the existing handler: selects platform, shows the input row, sets the placeholder
   sourceUrlInput.value = text.trim();
@@ -1162,9 +1218,11 @@ fetch(`/api/preferences?userId=${encodeURIComponent(getUserId())}`)
   })
   .catch(() => {});
 
+const SOURCE_LABELS = { youtube: "YouTube", spotify: "Spotify", facebook: "Facebook" };
+
 function currentSourceMeta() {
   return {
-    sourceLabel: selectedPlatform === "youtube" ? "YouTube" : selectedPlatform === "spotify" ? "Spotify" : "",
+    sourceLabel: SOURCE_LABELS[selectedPlatform] || currentContent?.title || "",
     sourceUrl: sourceUrlInput.value.trim(),
   };
 }

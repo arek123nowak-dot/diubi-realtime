@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -214,6 +215,24 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun stopAudioCapture() {
             stopService(Intent(this@MainActivity, CaptureService::class.java))
+        }
+
+        // The WebView has no multi-window support configured (no
+        // onCreateWindow override), so window.open() from public/app.js is
+        // a silent no-op here - this is what Facebook/"other" sources call
+        // instead, handing the link to whatever app the OS resolves it to
+        // (the Facebook app if installed, otherwise a browser). Capture
+        // itself doesn't care which app ends up playing it - CaptureService
+        // records system audio output, not a specific app's.
+        @JavascriptInterface
+        fun openExternalUrl(url: String) {
+            runOnUiThread {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                } catch (e: Exception) {
+                    Log.w("DiubiWebView", "openExternalUrl failed for $url: ${e.message}")
+                }
+            }
         }
     }
 

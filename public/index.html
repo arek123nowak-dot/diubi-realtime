@@ -96,6 +96,7 @@
   .source-btn[data-platform="youtube"] .dot { background: #ff0033; }
   .source-btn[data-platform="spotify"] .dot { background: #1db954; }
   .source-btn[data-platform="facebook"] .dot { background: #1877f2; }
+  .source-btn[data-platform="other"] .dot { background: #8a92a3; }
   .source-btn[data-platform="podcast"] .dot { background: #8a62ff; }
   .source-input-row {
     display: none;
@@ -914,7 +915,8 @@
     <div class="source-bar">
       <button class="source-btn" data-platform="youtube"><span class="dot"></span>YouTube</button>
       <button class="source-btn" data-platform="spotify"><span class="dot"></span>Spotify</button>
-      <button class="source-btn" data-platform="facebook" disabled title="Wkrotce"><span class="dot"></span>Facebook</button>
+      <button class="source-btn" data-platform="facebook"><span class="dot"></span>Facebook</button>
+      <button class="source-btn" data-platform="other"><span class="dot"></span>Inne</button>
       <button class="source-btn" data-platform="podcast" disabled title="Wkrotce"><span class="dot"></span>Podcast (RSS)</button>
     </div>
 
@@ -932,6 +934,10 @@
     <p class="spotify-hint" id="spotifyHint">
       ⚠ Bez zalogowania na konto Spotify Premium w widgecie ponizej, Spotify odtworzy tylko 30-sekundowy podglad
       utworu/odcinka, nie cala tresc.
+    </p>
+    <p class="spotify-hint" id="newTabHint">
+      ℹ Wklej link i kliknij Wczytaj - DIUBI otworzy go w nowej karcie (np. Relki na Facebooku czesto nie da sie
+      osadzic bezposrednio tutaj). Potem wroc do tej karty, kliknij Start i wybierz te nowa karte do nasluchu.
     </p>
 
     <div class="player-wrap" id="playerWrap"></div>
