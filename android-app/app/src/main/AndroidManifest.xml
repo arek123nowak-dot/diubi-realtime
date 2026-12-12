@@ -33,6 +33,26 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <!-- "Otworz za pomoca" on an actual youtube.com/open.spotify.com
+                 link (tapped directly, or via a long-press menu) offers
+                 DIUBI as a candidate app, same idea as the share target
+                 above but for the VIEW path instead of SEND. Not an
+                 autoVerify App Link - we don't own these domains and can't
+                 host their verification file, so this just adds DIUBI as
+                 one of the apps Android may offer, same as any other
+                 third-party app that registers for these hosts. Facebook is
+                 deliberately left out: the app has no Facebook source yet
+                 (see public/app.js diubiSetSourceUrl), so claiming it here
+                 would just fail silently. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="www.youtube.com" />
+                <data android:scheme="https" android:host="m.youtube.com" />
+                <data android:scheme="https" android:host="youtu.be" />
+                <data android:scheme="https" android:host="open.spotify.com" />
+            </intent-filter>
         </activity>
 
         <service

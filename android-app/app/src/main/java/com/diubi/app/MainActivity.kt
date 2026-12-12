@@ -133,13 +133,16 @@ class MainActivity : AppCompatActivity() {
         handleIncomingIntent(intent)
     }
 
-    // "Udostepnij" a YouTube (or Spotify) link from another app straight
-    // into DIUBI, instead of having to copy-paste it into the URL field by
-    // hand. See the ACTION_SEND intent-filter on this activity in the
-    // manifest.
+    // Two ways a link reaches DIUBI from another app: "Udostepnij" (SEND,
+    // raw shared text) or "Otworz za pomoca" on an actual youtube.com/
+    // open.spotify.com link (VIEW, intent.data). See both intent-filters
+    // on this activity in the manifest.
     private fun handleIncomingIntent(intent: Intent) {
-        if (intent.action != Intent.ACTION_SEND || intent.type != "text/plain") return
-        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
+        val sharedText = when (intent.action) {
+            Intent.ACTION_SEND -> if (intent.type == "text/plain") intent.getStringExtra(Intent.EXTRA_TEXT) else null
+            Intent.ACTION_VIEW -> intent.data?.toString()
+            else -> null
+        } ?: return
         pendingSharedText = sharedText
         if (pageLoaded) flushPendingSharedText()
     }
