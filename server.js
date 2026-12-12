@@ -4,7 +4,7 @@ const crypto = require("node:crypto");
 const express = require("express");
 const http = require("http");
 const { WebSocketServer, WebSocket } = require("ws");
-const { listPhrases, addPhrase, updatePhrase, deletePhrase } = require("./store");
+const { listPhrases, addPhrase, updatePhrase, deletePhrase, reassignUserId } = require("./store");
 const { getUsageMinutes, addUsageMs } = require("./usage");
 const { logAttempt, getTodayStats } = require("./trainingLog");
 const { CLIPS_DIR, saveClip, deleteClip, pcm16ToWav } = require("./clips");
@@ -12,6 +12,7 @@ const { listContent, upsertContent } = require("./userContent");
 const { getPreferences, savePreferences } = require("./preferences");
 const { logEvent } = require("./analytics");
 const { ensureSrs, applySrsRating, isDueOrNew } = require("./srs");
+const { createPairingCode, consumePairingCode } = require("./pairing");
 const { getYouTubeCaptions } = require("./youtubeCaptions");
 const { searchYouTube, isConfigured: youtubeSearchConfigured } = require("./youtubeSearch");
 
@@ -503,6 +504,35 @@ app.post("/api/analytics/event", (req, res) => {
   const entry = logEvent(event, userId, props);
   if (!entry) return res.status(400).json({ error: "Nieznane zdarzenie lub zbyt duze props." });
   res.status(204).end();
+});
+
+// Lightweight account linking: the browser extension and the web/Android
+// app each generate their own anonymous id with nothing connecting them
+// (see public/landing.html / extension/content.js getUserId()), so a
+// user's saved phrases split across two identities depending on where
+// they captured them. No registration, no password - one side shows a
+// short-lived code, the other enters it, and the phrases follow.
+app.post("/api/pair/code", (req, res) => {
+  const { userId } = req.body || {};
+  if (!userId || typeof userId !== "string") {
+    return res.status(400).json({ error: "Brak userId." });
+  }
+  res.json(createPairingCode(userId));
+});
+
+app.post("/api/pair/connect", (req, res) => {
+  const { code, userId } = req.body || {};
+  if (!code || typeof code !== "string" || !userId || typeof userId !== "string") {
+    return res.status(400).json({ error: "Brak code lub userId." });
+  }
+  const targetUserId = consumePairingCode(code);
+  if (!targetUserId) {
+    return res.status(400).json({ error: "Nieprawidlowy lub wygasly kod." });
+  }
+  // Already the same id (re-entering a code on the device that generated
+  // it) - nothing to merge, but not an error either.
+  const movedPhrases = targetUserId === userId ? 0 : reassignUserId(userId, targetUserId);
+  res.json({ mergedUserId: targetUserId, movedPhrases });
 });
 
 app.delete("/api/phrases/:id", (req, res) => {

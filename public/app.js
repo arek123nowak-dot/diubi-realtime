@@ -1536,9 +1536,11 @@ function renderNotebook(card, phrases) {
     card.innerHTML = `
       <h2>📖 Moj pamietnik</h2>
       <p class="notebook-empty">Jeszcze nic tu nie masz. Zaznacz slowo lub fraze w transkrypcji i kliknij ⭐ Zapamietaj.</p>
+      <div class="modal-actions"><button class="btn-secondary btn-pair-device">🔗 Polacz z rozszerzeniem</button></div>
       <div class="modal-actions"><button class="btn-close">Zamknij</button></div>
     `;
     card.querySelector(".btn-close").addEventListener("click", () => card.closest(".modal-overlay").remove());
+    card.querySelector(".btn-pair-device").addEventListener("click", openPairingModal);
     return;
   }
 
@@ -1558,9 +1560,11 @@ function renderNotebook(card, phrases) {
   card.innerHTML = `
     <h2>📖 Moj pamietnik</h2>
     <div class="notebook-list">${itemsHtml}</div>
+    <div class="modal-actions"><button class="btn-secondary btn-pair-device">🔗 Polacz z rozszerzeniem</button></div>
     <div class="modal-actions"><button class="btn-close">Zamknij</button></div>
   `;
   card.querySelector(".btn-close").addEventListener("click", () => card.closest(".modal-overlay").remove());
+  card.querySelector(".btn-pair-device").addEventListener("click", openPairingModal);
   card.querySelectorAll(".np-delete").forEach((btn) => {
     btn.addEventListener("click", async (e) => {
       e.stopPropagation();
@@ -1582,6 +1586,40 @@ function renderNotebook(card, phrases) {
       if (p) showSavedPhraseCard(p);
     });
   });
+}
+
+// Shows a short-lived pairing code tied to this device's userId, for the
+// browser extension to enter (see server.js POST /api/pair/*) - the
+// lightweight way to bring an extension-only phrase list and this one
+// together under a single id without any registration/password.
+async function openPairingModal() {
+  const overlay = openModal(`<h2>🔗 Polacz z rozszerzeniem</h2><p class="loading">Generuje kod...</p>`);
+  const card = overlay.querySelector(".modal-card");
+
+  let data;
+  try {
+    const res = await fetch("/api/pair/code", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: getUserId() }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    data = await res.json();
+  } catch (err) {
+    card.innerHTML = `<h2>🔗 Polacz z rozszerzeniem</h2><p class="error-text">Nie udalo sie wygenerowac kodu: ${escapeHtml(err.message)}</p><div class="modal-actions"><button class="btn-close">Zamknij</button></div>`;
+    card.querySelector(".btn-close").addEventListener("click", () => overlay.remove());
+    return;
+  }
+
+  const formatted = `${data.code.slice(0, 3)} ${data.code.slice(3)}`;
+  card.innerHTML = `
+    <h2>🔗 Polacz z rozszerzeniem</h2>
+    <p class="ob-text">Otworz DIUBI w rozszerzeniu Chrome, wejdz w Pamietnik → Polacz z aplikacja i wpisz ten kod. Twoje frazy zapisane w rozszerzeniu trafia wtedy do tego samego pamietnika co tutaj.</p>
+    <div class="pairing-code">${formatted}</div>
+    <p class="pairing-expiry">Kod jest wazny przez 10 minut.</p>
+    <div class="modal-actions"><button class="btn-close">Zamknij</button></div>
+  `;
+  card.querySelector(".btn-close").addEventListener("click", () => overlay.remove());
 }
 
 function formatDate(ms) {

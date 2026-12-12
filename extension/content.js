@@ -131,7 +131,12 @@
       .modal-card .modal-actions button { flex: 1; padding: 10px 14px; border: none; border-radius: 8px; font-size: 0.9rem; font-weight: 600; cursor: pointer; }
       .btn-remember { background: #4f8cff; color: white; }
       .btn-remember[disabled] { background: #2a2f3a; color: #8a92a3; cursor: default; }
-      .btn-close { background: #2a2f3a; color: #e8eaed; }
+      .btn-close, .btn-secondary { background: #2a2f3a; color: #e8eaed; }
+      .pairing-code-input {
+        width: 100%; box-sizing: border-box; margin-top: 12px; padding: 10px 12px;
+        border-radius: 8px; border: 1px solid #2a2f3a; background: #10131a; color: #e8eaed;
+        font-size: 1.1rem; letter-spacing: 0.12em; text-align: center; font-family: monospace;
+      }
       .modal-card .loading, .modal-card .error-text { color: #8a92a3; font-size: 0.88rem; }
       .modal-card .error-text { color: #ff5a5a; }
       .notebook-list { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
@@ -647,9 +652,11 @@
       card.innerHTML = `
         <h2>📖 Moj pamietnik</h2>
         <p class="notebook-empty">Jeszcze nic tu nie masz. Zaznacz slowo lub fraze w transkrypcji i kliknij ⭐ Zapamietaj.</p>
+        <div class="modal-actions"><button class="btn-secondary btn-pair-device">🔗 Polacz z aplikacja</button></div>
         <div class="modal-actions"><button class="btn-close">Zamknij</button></div>
       `;
       card.querySelector(".btn-close").addEventListener("click", () => card.closest(".modal-overlay").remove());
+      card.querySelector(".btn-pair-device").addEventListener("click", openPairingEntryModal);
       return;
     }
 
@@ -669,9 +676,11 @@
     card.innerHTML = `
       <h2>📖 Moj pamietnik</h2>
       <div class="notebook-list">${itemsHtml}</div>
+      <div class="modal-actions"><button class="btn-secondary btn-pair-device">🔗 Polacz z aplikacja</button></div>
       <div class="modal-actions"><button class="btn-close">Zamknij</button></div>
     `;
     card.querySelector(".btn-close").addEventListener("click", () => card.closest(".modal-overlay").remove());
+    card.querySelector(".btn-pair-device").addEventListener("click", openPairingEntryModal);
     card.querySelectorAll(".np-delete").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const item = btn.closest(".notebook-item");
@@ -695,6 +704,66 @@
         const p = phrases.find((ph) => ph.id === item.dataset.id);
         if (p) showSavedPhraseCard(p);
       });
+    });
+  }
+
+  // Enters a code shown by the web/Android app (see public/app.js
+  // openPairingModal()) to merge this extension's phrases into that
+  // device's userId - see server.js POST /api/pair/connect. Once merged,
+  // diubiUserId is overwritten with the app's id, so every save from here
+  // on lands in the same pamietnik instead of a second, separate one.
+  function openPairingEntryModal() {
+    const overlay = openModal(`
+      <h2>🔗 Polacz z aplikacja</h2>
+      <p class="ob-text">Otworz Pamietnik w aplikacji/web DIUBI, kliknij "Polacz z rozszerzeniem" i przepisz tu pokazany kod.</p>
+      <input class="pairing-code-input" type="text" inputmode="numeric" maxlength="6" placeholder="123456" autocomplete="off" />
+      <div class="modal-actions">
+        <button class="btn-remember btn-pair-submit">Polacz</button>
+        <button class="btn-close">Anuluj</button>
+      </div>
+    `);
+    const card = overlay.querySelector(".modal-card");
+    card.querySelector(".btn-close").addEventListener("click", () => overlay.remove());
+    const input = card.querySelector(".pairing-code-input");
+    input.focus();
+
+    const submit = async () => {
+      const code = input.value.trim();
+      if (!/^\d{6}$/.test(code)) return;
+      const submitBtn = card.querySelector(".btn-pair-submit");
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Lacze...";
+      try {
+        const extensionUserId = await getUserId();
+        const res = await apiFetch("/api/pair/connect", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code, userId: extensionUserId }),
+        });
+        const data = JSON.parse(res.text);
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        await new Promise((resolve) => chrome.storage.local.set({ diubiUserId: data.mergedUserId }, resolve));
+        card.innerHTML = `
+          <h2>🔗 Polaczono</h2>
+          <p class="ob-text">Twoj pamietnik z rozszerzenia jest teraz polaczony z aplikacja${data.movedPhrases > 0 ? ` - przeniesiono ${data.movedPhrases} fraz.` : "."}</p>
+          <div class="modal-actions"><button class="btn-close">Zamknij</button></div>
+        `;
+        card.querySelector(".btn-close").addEventListener("click", () => overlay.remove());
+      } catch (err) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Polacz";
+        let errorText = card.querySelector(".pairing-error");
+        if (!errorText) {
+          errorText = document.createElement("p");
+          errorText.className = "error-text pairing-error";
+          input.insertAdjacentElement("afterend", errorText);
+        }
+        errorText.textContent = err.message;
+      }
+    };
+    card.querySelector(".btn-pair-submit").addEventListener("click", submit);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") submit();
     });
   }
 })();

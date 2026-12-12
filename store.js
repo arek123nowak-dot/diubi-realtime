@@ -58,4 +58,22 @@ function updatePhrase(userId, id, patch) {
   return phrases[idx];
 }
 
-module.exports = { listPhrases, addPhrase, updatePhrase, deletePhrase };
+/** Reassigns every phrase owned by `fromUserId` to `toUserId` - the merge
+ * step behind account pairing (see pairing.js): the browser extension and
+ * the web/Android app each generate their own anonymous id with no link
+ * between them, so this is what actually brings a user's two phrase lists
+ * together under one id. Returns how many phrases moved. */
+function reassignUserId(fromUserId, toUserId) {
+  const phrases = readAll();
+  let moved = 0;
+  for (const p of phrases) {
+    if (p.userId === fromUserId) {
+      p.userId = toUserId;
+      moved++;
+    }
+  }
+  if (moved > 0) writeAll(phrases);
+  return moved;
+}
+
+module.exports = { listPhrases, addPhrase, updatePhrase, deletePhrase, reassignUserId };
