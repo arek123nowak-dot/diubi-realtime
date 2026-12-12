@@ -214,6 +214,10 @@ let playerPlatform = null;
 let ytPlayer = null; // YT.Player instance, once the YouTube API has loaded
 let ytApiPromise = null;
 let captureReady = false; // true once the server confirms OpenAI is connected
+// Carries start()'s freshSession flag across the native capture bridge's
+// async gap (requestAudioCapture() -> ... -> diubiCaptureStarted()) through
+// to the openSocket() call that actually needs it - see start().
+let pendingFreshSession = false;
 
 function loadSource() {
   const url = sourceUrlInput.value.trim();
@@ -318,7 +322,7 @@ function loadSource() {
   }
 
   // Still synchronous within this click handler (see note above).
-  start();
+  start({ freshSession: true });
 }
 
 function collapseSourcePicker() {
@@ -338,6 +342,9 @@ backToStartBtn?.addEventListener("click", resetToStart);
  * the page), which became a real problem once "Kontynuuj" in Moja nauka
  * gave people a reason to land on a source they then want to back out of. */
 function resetToStart() {
+  // The actual "session ended" moment - Stop itself is just a pause (see
+  // stop()), so the summary belongs here, not there.
+  if (sessionSavedCount > 0) showSessionSummary();
   stop();
   stopCaptionsPlayback();
   stopAllTracks();
@@ -567,9 +574,10 @@ function playEmbeddedSource() {
 }
 
 async function start(options = {}) {
-  const { preferCurrentTab = true } = options;
+  const { preferCurrentTab = true, freshSession = false } = options;
   captureReady = false;
   startBtn.disabled = true;
+  pendingFreshSession = freshSession;
 
   // Running inside the native Android host (see android-app/) - it has no
   // tab/screen to getDisplayMedia() from, so audio comes from its own
@@ -607,7 +615,7 @@ async function start(options = {}) {
   const liveTrack = displayStream?.getAudioTracks()[0];
   if (liveTrack && liveTrack.readyState === "live") {
     setStatus("Wznawiam nasluch (bez ponownego okna wyboru karty)...");
-    openSocket();
+    openSocket(freshSession);
     return;
   }
 
@@ -649,14 +657,19 @@ async function start(options = {}) {
     if (displayStream && displayStream.getAudioTracks()[0] === audioTracks[0]) displayStream = null;
   });
 
-  openSocket();
+  openSocket(freshSession);
 }
 
-function openSocket() {
-  rows.clear();
-  reelEl.innerHTML = "";
+function openSocket(freshSession) {
+  // Only a genuinely new source (see loadSource()) clears the transcript
+  // and the saved-this-session count - a plain Start after Stop is a
+  // resume, not a new session, and should pick up right where it left off.
+  if (freshSession) {
+    rows.clear();
+    reelEl.innerHTML = "";
+    sessionSavedCount = 0;
+  }
   lastErrorMessage = null;
-  sessionSavedCount = 0;
 
   // Source language is always auto-detected server-side — the user only
   // ever picks the target language they want to read.
@@ -1054,7 +1067,7 @@ function diubiCaptureStarted() {
   console.log("[DIUBI native] diubiCaptureStarted() called");
   loggedFirstNativeChunk = false;
   loggedDroppedNativeChunk = false;
-  openSocket();
+  openSocket(pendingFreshSession);
 }
 
 function diubiCaptureError(message) {
@@ -1109,10 +1122,17 @@ function stop() {
   if (processorNode) processorNode.disconnect();
   if (sourceNode) sourceNode.disconnect();
   if (audioContext) audioContext.close();
+  // Keep the video and the transcription in lockstep - Stop used to pause
+  // capture but leave a YouTube video playing in the background, so by the
+  // time Start resumed capture, whatever played in between had already
+  // gone by untranscribed. (Spotify's plain embed has no JS play/pause API
+  // without integrating its own SDK, so it's unaffected here.)
+  if (playerPlatform === "youtube" && ytPlayer && typeof ytPlayer.pauseVideo === "function") {
+    ytPlayer.pauseVideo();
+  }
   startBtn.disabled = false;
   stopBtn.disabled = true;
   setStatus("Zatrzymano. Kliknij Start, by wznowic bez ponownego wyboru karty.");
-  if (sessionSavedCount > 0) showSessionSummary();
 }
 
 /** Point E from the product brief: ending a session shouldn't just go
