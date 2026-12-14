@@ -766,6 +766,7 @@
 
   .return-card {
     display: none;
+    width: 100%;
     border: 1px solid var(--accent);
     background: #1a2230;
     border-radius: var(--radius-card);
@@ -809,13 +810,20 @@
     cursor: pointer;
     font-size: 0.85rem;
     white-space: nowrap;
+    min-width: 0;
   }
   .return-card .rc-continue { background: var(--accent); color: white; }
   .return-card .rc-review { background: #2a2f3a; color: var(--text); }
   @media (max-width: 520px) {
     .return-card { flex-wrap: wrap; }
     .return-card .rc-actions { flex-direction: row; width: 100%; }
-    .return-card .rc-actions button { flex: 1; }
+    .return-card .rc-actions button {
+      flex: 1;
+      min-width: 0;
+      white-space: normal;
+      text-align: center;
+      line-height: 1.25;
+    }
   }
 
   /* ---------------------------------------------------------------------
