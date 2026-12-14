@@ -235,7 +235,18 @@ function loadSource() {
   stopCaptionsPlayback();
   collapseSourcePicker();
 
-  if (selectedPlatform === "facebook" || selectedPlatform === "other") {
+  const nativeExternalOpen = window.DiubiNative && typeof window.DiubiNative.openExternalUrl === "function";
+
+  // Facebook/"other" never get an inline embed (see below for why), and on
+  // Android, Spotify joins them: its embed widget is capped to a 30-second
+  // preview without a Premium login inside that specific widget, while the
+  // REAL Spotify app the share came from keeps playing the full thing
+  // completely unheard by DIUBI. Opening the real app instead - the one
+  // already playing, usually - and capturing system audio from it once the
+  // user returns gets the actual full content, no preview limit. Desktop
+  // keeps Spotify's iframe embed (see the "else" branch below) since
+  // there's no separate native app to defer to there.
+  if (selectedPlatform === "facebook" || selectedPlatform === "other" || (selectedPlatform === "spotify" && nativeExternalOpen)) {
     // No inline embed attempt here on purpose - Facebook's public embed
     // plugin commonly refuses Relki outright (the exact case that prompted
     // this), and "other" covers sources with no embed support at all. The
@@ -245,7 +256,7 @@ function loadSource() {
     // capture picker. Not calling start() automatically here - that picker
     // needs a fresh user gesture, and window.open() shifting focus to the
     // new tab is exactly the kind of thing that can break it.
-    let label = selectedPlatform === "facebook" ? "Facebook" : "Inne zrodlo";
+    let label = selectedPlatform === "facebook" ? "Facebook" : selectedPlatform === "spotify" ? "Spotify" : "Inne zrodlo";
     try {
       if (selectedPlatform === "other") label = new URL(url).hostname.replace(/^www\./, "");
     } catch {
@@ -262,7 +273,7 @@ function loadSource() {
     // handles it" call instead of a browser tab, see MainActivity.kt
     // JsBridge.openExternalUrl. On desktop/mobile web, window.open() is the
     // right call since getDisplayMedia's picker works at the tab level.
-    if (window.DiubiNative && typeof window.DiubiNative.openExternalUrl === "function") {
+    if (nativeExternalOpen) {
       window.DiubiNative.openExternalUrl(url);
       setStatus(`Otworzylem material (${label}) w innej aplikacji. Odtworz go tam, wroc do DIUBI, kliknij Start i zezwol na przechwytywanie dzwieku.`);
     } else {
