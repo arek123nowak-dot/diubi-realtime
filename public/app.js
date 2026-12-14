@@ -113,6 +113,7 @@ let captionsPollTimer = null;
 // catches back up to that point, see beginReplayCatchup().
 let transcriptCoverageEndMs = 0;
 let replayCatchupTimer = null;
+let replayHighlightedRow = null; // the row currently marked "now replaying" - see updateReplayHighlight()
 
 // Plain "Start" (no source loaded through the picker above) is the manual
 // two-tab flow: the user already has the audio playing in some other tab,
@@ -913,12 +914,41 @@ function seekToTranscriptPoint(ms) {
   );
   replayCatchupTimer = setInterval(() => {
     if (!ytPlayer || typeof ytPlayer.getCurrentTime !== "function") return;
-    if (ytPlayer.getCurrentTime() * 1000 >= transcriptCoverageEndMs) {
+    const nowMs = ytPlayer.getCurrentTime() * 1000;
+    updateReplayHighlight(nowMs);
+    if (nowMs >= transcriptCoverageEndMs) {
       clearInterval(replayCatchupTimer);
       replayCatchupTimer = null;
+      clearReplayHighlight();
       start({ freshSession: false });
     }
   }, 300);
+}
+
+/** Marks whichever row the video is currently replaying through - the row
+ * with the latest elapsedMs at or before `nowMs` - so the already-saved
+ * transcript visibly follows along as it's re-spoken, the same way
+ * captions-sync mode already highlights segments in step with playback
+ * (see pollCaptionPlayback). Only moves/scrolls when the row actually
+ * changes, so it doesn't fight the user scrolling the transcript by hand. */
+function updateReplayHighlight(nowMs) {
+  let match = null;
+  for (const row of rows.values()) {
+    if (typeof row.elapsedMs !== "number" || row.elapsedMs > nowMs) continue;
+    if (!match || row.elapsedMs > match.elapsedMs) match = row;
+  }
+  if (match === replayHighlightedRow) return;
+  if (replayHighlightedRow) replayHighlightedRow.el.classList.remove("row-replaying");
+  replayHighlightedRow = match;
+  if (match) {
+    match.el.classList.add("row-replaying");
+    match.el.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+}
+
+function clearReplayHighlight() {
+  if (replayHighlightedRow) replayHighlightedRow.el.classList.remove("row-replaying");
+  replayHighlightedRow = null;
 }
 
 /** Moves the in-progress "pending" row (if any) to its real segmentId once the server assigns one. */
@@ -1195,6 +1225,7 @@ function stop() {
     clearInterval(replayCatchupTimer);
     replayCatchupTimer = null;
   }
+  clearReplayHighlight();
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: "stop" }));
     ws.close();

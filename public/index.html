@@ -321,6 +321,11 @@
     transition: background-color 0.4s ease;
   }
   .row.row-jumped { background-color: rgba(79, 140, 255, 0.18); }
+  /* Follows along the already-saved transcript as it's replayed after a
+     seek-back (see updateReplayHighlight) - deliberately a different
+     color from row-jumped's blue flash, since this one persists and
+     moves row to row instead of fading once. */
+  .row.row-replaying { background-color: rgba(232, 184, 79, 0.14); box-shadow: inset 3px 0 0 var(--amber); }
   .row-ts {
     padding: 6px 20px 0;
     font-size: 0.72rem;
