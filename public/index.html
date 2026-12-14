@@ -94,10 +94,7 @@
     border-radius: 50%;
   }
   .source-btn[data-platform="youtube"] .dot { background: #ff0033; }
-  .source-btn[data-platform="spotify"] .dot { background: #1db954; }
-  .source-btn[data-platform="facebook"] .dot { background: #1877f2; }
   .source-btn[data-platform="other"] .dot { background: #8a92a3; }
-  .source-btn[data-platform="podcast"] .dot { background: #8a62ff; }
   .source-input-row {
     display: none;
     gap: 8px;
@@ -726,19 +723,6 @@
   }
   .back-to-start-btn:hover { border-color: var(--accent); color: var(--text); }
   body.compact .back-to-start-btn { display: inline-block; }
-  .open-platform-btn {
-    display: none;
-    background: none;
-    border: 1px solid var(--accent);
-    color: var(--accent);
-    border-radius: 10px;
-    padding: 8px 16px;
-    font-size: 0.85rem;
-    cursor: pointer;
-    margin-top: 10px;
-  }
-  .open-platform-btn.visible { display: inline-block; }
-  .open-platform-btn:hover { background: rgba(77, 107, 255, 0.12); }
   .content-list { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
   .content-item {
     border: 1px solid var(--border);
@@ -945,12 +929,15 @@
     <p class="subtitle">Wybierz skad leci audio, wklej link, i sluchaj z tlumaczeniem na zywo</p>
     <button id="backToStartBtn" class="back-to-start-btn">← Wroc do wyboru zrodla</button>
 
+    <!-- Only YouTube gets its own button - it's the one source DIUBI
+         actually has a real in-app search for (see runYouTubeSearch()).
+         Everything else (Spotify, Facebook, podcasts, anything) goes
+         through the one generic "paste a link" path instead of pretending
+         to be a dedicated integration DIUBI can't back up - see
+         loadSource()'s "other" branch. -->
     <div class="source-bar">
       <button class="source-btn" data-platform="youtube"><span class="dot"></span>YouTube</button>
-      <button class="source-btn" data-platform="spotify"><span class="dot"></span>Spotify</button>
-      <button class="source-btn" data-platform="facebook"><span class="dot"></span>Facebook</button>
-      <button class="source-btn" data-platform="other"><span class="dot"></span>Inne</button>
-      <button class="source-btn" data-platform="podcast" disabled title="Wkrotce"><span class="dot"></span>Podcast (RSS)</button>
+      <button class="source-btn" data-platform="other"><span class="dot"></span>Wklej link</button>
     </div>
 
     <div class="source-search-row" id="sourceSearchRow">
@@ -960,19 +947,13 @@
     <div class="source-search-results" id="sourceSearchResults"></div>
     <p class="source-search-status" id="sourceSearchStatus"></p>
 
-    <button class="open-platform-btn" id="openPlatformBtn"></button>
-
     <div class="source-input-row" id="sourceInputRow">
       <input id="sourceUrlInput" placeholder="...albo wklej link do odcinka/filmu" />
       <button id="loadSourceBtn">Wczytaj</button>
     </div>
-    <p class="spotify-hint" id="spotifyHint">
-      ⚠ Bez zalogowania na konto Spotify Premium w widgecie ponizej, Spotify odtworzy tylko 30-sekundowy podglad
-      utworu/odcinka, nie cala tresc.
-    </p>
     <p class="spotify-hint" id="newTabHint">
-      ℹ Wklej link i kliknij Wczytaj - DIUBI otworzy go w nowej karcie (np. Relki na Facebooku czesto nie da sie
-      osadzic bezposrednio tutaj). Potem wroc do tej karty, kliknij Start i wybierz te nowa karte do nasluchu.
+      ℹ Wklej link i kliknij Wczytaj - DIUBI otworzy go w nowej karcie/aplikacji (np. Spotify czy Facebooka
+      czesto nie da sie odtworzyc bezposrednio tutaj). Potem wroc do DIUBI, kliknij Start i zacznij nasluch.
     </p>
 
     <div class="player-wrap" id="playerWrap"></div>

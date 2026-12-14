@@ -18,9 +18,7 @@ const trainingBanner = document.getElementById("trainingBanner");
 const mojaNaukaBtn = document.getElementById("mojaNaukaBtn");
 const backToStartBtn = document.getElementById("backToStartBtn");
 const returnCard = document.getElementById("returnCard");
-const spotifyHint = document.getElementById("spotifyHint");
 const newTabHint = document.getElementById("newTabHint");
-const openPlatformBtn = document.getElementById("openPlatformBtn");
 const sourceSearchRow = document.getElementById("sourceSearchRow");
 const sourceSearchInput = document.getElementById("sourceSearchInput");
 const sourceSearchBtn = document.getElementById("sourceSearchBtn");
@@ -123,28 +121,20 @@ loadSourceBtn?.addEventListener("click", loadSource);
 sourceUrlInput?.addEventListener("keydown", (e) => {
   if (e.key === "Enter") loadSource();
 });
+// Only two platforms exist in the picker: "youtube" (real in-app search,
+// see runYouTubeSearch) and "other" (paste any link - Spotify, Facebook,
+// a podcast page, anything). DIUBI doesn't have real search/browse
+// integrations for Spotify or Facebook, so it doesn't pretend to with a
+// dedicated button for each - that used to promise more than it could
+// deliver. "Other" always goes through openExternally() below rather than
+// an in-page embed: see loadSource().
 const SOURCE_PLACEHOLDERS = {
-  spotify: "Wklej link do odcinka Spotify...",
-  facebook: "Wklej link do filmu/Relki na Facebooku...",
   other: "Wklej dowolny link do materialu...",
-};
-
-// A source button alone used to only let you paste a link you'd already
-// found somewhere else - not actually a way to go use that platform from
-// DIUBI, which made the buttons a promise DIUBI couldn't keep for anyone
-// who didn't already have a link in hand. This opens the real app/site so
-// people can go find something, then share/paste it back in. YouTube is
-// deliberately left out - in-app search (see runYouTubeSearch) already
-// covers that need better than bouncing out would.
-const PLATFORM_HOME_URLS = {
-  facebook: { url: "https://www.facebook.com/", label: "Otworz Facebook" },
-  spotify: { url: "https://open.spotify.com/", label: "Otworz Spotify" },
 };
 
 /** Opens a URL in whatever external surface makes sense for this host -
  * the real native app on Android (no tab/window concept in the WebView),
- * a new browser tab elsewhere. Shared by the open-platform button and
- * loadSource()'s Facebook/"other"/native-Spotify path. */
+ * a new browser tab elsewhere. Used by loadSource()'s "other" path. */
 function openExternally(url) {
   if (window.DiubiNative && typeof window.DiubiNative.openExternalUrl === "function") {
     window.DiubiNative.openExternalUrl(url);
@@ -154,11 +144,6 @@ function openExternally(url) {
   return false;
 }
 
-openPlatformBtn?.addEventListener("click", () => {
-  const target = PLATFORM_HOME_URLS[selectedPlatform];
-  if (target) openExternally(target.url);
-});
-
 sourceBtns.forEach((btn) => {
   btn.addEventListener("click", () => {
     selectedPlatform = btn.dataset.platform;
@@ -166,22 +151,13 @@ sourceBtns.forEach((btn) => {
     sourceInputRow.classList.add("visible");
     sourceUrlInput.placeholder = SOURCE_PLACEHOLDERS[selectedPlatform] || "Wklej link do filmu YouTube...";
     sourceUrlInput.focus();
-    // Spotify's free embed only plays a 30s preview unless the viewer is
-    // logged into Premium inside the widget itself - nothing DIUBI's code
-    // can change, so the only honest fix is telling people upfront instead
-    // of letting it cut off mid-sentence with no explanation.
-    spotifyHint.classList.toggle("visible", selectedPlatform === "spotify");
-    // Facebook/"other" don't get an inline embed at all (see loadSource) -
-    // Facebook especially often refuses the public embed plugin outright
-    // for Relki, so rather than show a broken iframe, both just open the
-    // link in a new tab and rely on the same two-tab capture flow that
-    // already exists for plain Start with no picked source.
-    newTabHint.classList.toggle("visible", selectedPlatform === "facebook" || selectedPlatform === "other");
-    const homeTarget = PLATFORM_HOME_URLS[selectedPlatform];
-    openPlatformBtn.classList.toggle("visible", !!homeTarget);
-    if (homeTarget) openPlatformBtn.textContent = homeTarget.label;
-    // Search-inside-DIUBI only exists for YouTube so far (see
-    // /api/youtube-search) - everything else keeps the plain paste-a-link flow.
+    // "Other" never gets an inline embed (see loadSource) - it just opens
+    // the link externally and relies on the same two-tab/system-audio
+    // capture flow that already exists for plain Start with no picked
+    // source.
+    newTabHint.classList.toggle("visible", selectedPlatform === "other");
+    // Search-inside-DIUBI only exists for YouTube (see /api/youtube-search)
+    // - "other" keeps the plain paste-a-link flow.
     const showSearch = selectedPlatform === "youtube";
     sourceSearchRow.classList.toggle("visible", showSearch);
     sourceSearchResults.innerHTML = "";
@@ -255,7 +231,6 @@ function renderYouTubeSearchResults(results) {
   }
 }
 
-let playerIframe = null; // Spotify's plain iframe
 let playerPlatform = null;
 let ytPlayer = null; // YT.Player instance, once the YouTube API has loaded
 let ytApiPromise = null;
@@ -281,37 +256,29 @@ function loadSource() {
   stopCaptionsPlayback();
   collapseSourcePicker();
 
-  const nativeExternalOpen = !!(window.DiubiNative && typeof window.DiubiNative.openExternalUrl === "function");
-
-  // Facebook/"other" never get an inline embed (see below for why), and on
-  // Android, Spotify joins them: its embed widget is capped to a 30-second
-  // preview without a Premium login inside that specific widget, while the
-  // REAL Spotify app the share came from keeps playing the full thing
-  // completely unheard by DIUBI. Opening the real app instead - the one
-  // already playing, usually - and capturing system audio from it once the
-  // user returns gets the actual full content, no preview limit. Desktop
-  // keeps Spotify's iframe embed (see the "else" branch below) since
-  // there's no separate native app to defer to there.
-  if (selectedPlatform === "facebook" || selectedPlatform === "other" || (selectedPlatform === "spotify" && nativeExternalOpen)) {
-    // No inline embed attempt here on purpose - Facebook's public embed
-    // plugin commonly refuses Relki outright (the exact case that prompted
-    // this), and "other" covers sources with no embed support at all. The
-    // reliable path is the same one plain Start already uses for "I already
-    // have audio playing in some other tab": open it, then let the user
-    // click Start themselves and pick that tab in the browser's own
-    // capture picker. Not calling start() automatically here - that picker
-    // needs a fresh user gesture, and window.open() shifting focus to the
-    // new tab is exactly the kind of thing that can break it.
-    let label = selectedPlatform === "facebook" ? "Facebook" : selectedPlatform === "spotify" ? "Spotify" : "Inne zrodlo";
+  // "Other" covers everything that isn't YouTube - Spotify, Facebook,
+  // podcast pages, anything - and never gets an inline embed. DIUBI has no
+  // real search/browse integration for any of these, and even a plain
+  // embed (Spotify's 30-second-preview-without-Premium widget, Facebook's
+  // public plugin refusing Relki outright) would misrepresent what DIUBI
+  // actually does. The honest, reliable path is the same one plain Start
+  // already uses for "I already have audio playing in some other tab":
+  // open the real link, let the user play it, then they click Start
+  // themselves and pick that tab/grant capture - see openExternally().
+  // Not calling start() automatically here - that picker needs a fresh
+  // user gesture, and window.open() shifting focus to the new tab is
+  // exactly the kind of thing that can break it.
+  if (selectedPlatform === "other") {
+    let label = "Material";
     try {
-      if (selectedPlatform === "other") label = new URL(url).hostname.replace(/^www\./, "");
+      label = new URL(url).hostname.replace(/^www\./, "");
     } catch {
       // Not a valid absolute URL - keep the generic label, still let them open it.
     }
     playerWrap.innerHTML = "";
     playerWrap.className = "player-wrap";
-    playerPlatform = selectedPlatform;
-    currentContent = { contentId: url, source: selectedPlatform, url, title: label, thumbnail: "" };
+    playerPlatform = "other";
+    currentContent = { contentId: url, source: "other", url, title: label, thumbnail: "" };
     // Android's WebView has no multi-window/tab concept (window.open() is a
     // no-op there without native support DIUBI doesn't set up) and native
     // capture there listens to system audio output anyway, not a specific
@@ -319,6 +286,7 @@ function loadSource() {
     // handles it" call instead of a browser tab, see MainActivity.kt
     // JsBridge.openExternalUrl. On desktop/mobile web, window.open() is the
     // right call since getDisplayMedia's picker works at the tab level.
+    const nativeExternalOpen = !!(window.DiubiNative && typeof window.DiubiNative.openExternalUrl === "function");
     setStatus(
       nativeExternalOpen
         ? `Otworzylem material (${label}) w innej aplikacji. Odtworz go tam, wroc do DIUBI, kliknij Start i zezwol na przechwytywanie dzwieku.`
@@ -359,27 +327,10 @@ function loadSource() {
     // available a moment later. See startCaptionsPlayback.
     beginYouTubeCaptionsCheck(videoId);
   } else {
-    const embedSrc = buildSpotifyEmbed(url);
-    if (!embedSrc) {
-      setStatus("Nie rozpoznaje tego linku jako Spotify.", true);
-      return;
-    }
-    playerWrap.innerHTML = "";
-    const iframe = document.createElement("iframe");
-    iframe.src = embedSrc;
-    iframe.allow = "autoplay; encrypted-media; picture-in-picture";
-    iframe.allowFullscreen = true;
-    playerWrap.appendChild(iframe);
-    playerWrap.className = "player-wrap visible ratio-audio";
-    playerIframe = iframe;
-    playerPlatform = "spotify";
-    // No way to pull Spotify's real episode title from the plain embed
-    // widget without their Web API (OAuth) - "Spotify" is an honest
-    // placeholder for v1, not a bug to chase down right now.
-    const spotifyMatch = url.match(/open\.spotify\.com\/(?:intl-\w+\/)?(episode|show|track)\/([a-zA-Z0-9]+)/);
-    currentContent = spotifyMatch
-      ? { contentId: `spotify:${spotifyMatch[2]}`, source: "spotify", url, title: "Spotify", thumbnail: "" }
-      : null;
+    // Only "youtube" and "other" exist as selectable platforms, and
+    // "other" already returned above - nothing else should reach here.
+    setStatus("Nieznane zrodlo.", true);
+    return;
   }
 
   // Still synchronous within this click handler (see note above).
@@ -391,9 +342,7 @@ function collapseSourcePicker() {
   // title subtitle, and later the hint text no longer need to be on screen.
   document.querySelector(".source-bar").style.display = "none";
   sourceInputRow.style.display = "none";
-  spotifyHint.style.display = "none";
   newTabHint.style.display = "none";
-  openPlatformBtn.style.display = "none";
   returnCard.classList.remove("visible");
   document.body.classList.add("compact");
 }
@@ -417,7 +366,6 @@ function resetToStart() {
   nativeCaptureActive = false;
   if (ytPlayer && typeof ytPlayer.destroy === "function") ytPlayer.destroy();
   ytPlayer = null;
-  playerIframe = null;
   playerPlatform = null;
   captureReady = false;
   currentSessionId = null;
@@ -429,9 +377,7 @@ function resetToStart() {
   sourceUrlInput.value = "";
   sourceBtns.forEach((b) => b.classList.remove("selected"));
   sourceInputRow.classList.remove("visible");
-  spotifyHint.classList.remove("visible");
   newTabHint.classList.remove("visible");
-  openPlatformBtn.classList.remove("visible");
   sourceSearchRow.classList.remove("visible");
   sourceSearchResults.innerHTML = "";
   sourceSearchStatus.textContent = "";
@@ -439,9 +385,7 @@ function resetToStart() {
 
   document.querySelector(".source-bar").style.display = "";
   sourceInputRow.style.display = "";
-  spotifyHint.style.display = "";
   newTabHint.style.display = "";
-  openPlatformBtn.style.display = "";
   document.body.classList.remove("compact");
 
   rows.clear();
@@ -453,11 +397,6 @@ function resetToStart() {
 function extractYouTubeId(url) {
   const match = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
   return match ? match[1] : null;
-}
-
-function buildSpotifyEmbed(url) {
-  const match = url.match(/open\.spotify\.com\/(?:intl-\w+\/)?(episode|show|track)\/([a-zA-Z0-9]+)/);
-  return match ? `https://open.spotify.com/embed/${match[1]}/${match[2]}` : null;
 }
 
 function loadYouTubeApi() {
@@ -1163,8 +1102,6 @@ function diubiCaptureError(message) {
 // clean for a VIEW open - which is fine, extractYouTubeId() already
 // searches anywhere in the string, not just at the start.
 function detectSharedPlatform(text) {
-  if (/spotify\.com/i.test(text)) return "spotify";
-  if (/(?:facebook\.com|fb\.watch)/i.test(text)) return "facebook";
   if (/(?:youtube\.com|youtu\.be)/i.test(text)) return "youtube";
   return "other";
 }
@@ -1320,11 +1257,9 @@ fetch(`/api/preferences?userId=${encodeURIComponent(getUserId())}`)
   })
   .catch(() => {});
 
-const SOURCE_LABELS = { youtube: "YouTube", spotify: "Spotify", facebook: "Facebook" };
-
 function currentSourceMeta() {
   return {
-    sourceLabel: SOURCE_LABELS[selectedPlatform] || currentContent?.title || "",
+    sourceLabel: selectedPlatform === "youtube" ? "YouTube" : currentContent?.title || "",
     sourceUrl: sourceUrlInput.value.trim(),
   };
 }
@@ -1843,7 +1778,7 @@ function renderMojaNauka(card, items) {
       <div class="content-item" data-index="${i}">
         ${it.thumbnail ? `<img class="ci-thumb" src="${escapeHtml(it.thumbnail)}" alt="" />` : `<div class="ci-thumb"></div>`}
         <div class="ci-info">
-          <div class="ci-title">${escapeHtml(it.title || (it.source === "spotify" ? "Spotify" : "YouTube"))}</div>
+          <div class="ci-title">${escapeHtml(it.title || (it.source === "youtube" ? "YouTube" : "Material"))}</div>
           <div class="ci-meta">Ostatnio: ${formatRelativeDate(it.lastOpenedAt)} · ${it.savedPhrasesCount} zapisanych ${it.savedPhrasesCount === 1 ? "zwrotu" : "zwrotow"}</div>
         </div>
         <button class="ci-continue">▶ Kontynuuj</button>
@@ -1902,7 +1837,7 @@ async function initReturnCard() {
     ${item.thumbnail ? `<img class="rc-thumb" src="${escapeHtml(item.thumbnail)}" alt="" />` : `<div class="rc-thumb"></div>`}
     <div class="rc-info">
       <div class="rc-label">Wroc do nauki</div>
-      <div class="rc-title">${escapeHtml(item.title || (item.source === "spotify" ? "Spotify" : "YouTube"))}</div>
+      <div class="rc-title">${escapeHtml(item.title || (item.source === "youtube" ? "YouTube" : "Material"))}</div>
       <div class="rc-meta">Ostatnio: ${formatRelativeDate(item.lastOpenedAt)} · ${item.savedPhrasesCount} zapisanych ${item.savedPhrasesCount === 1 ? "zwrotu" : "zwrotow"}</div>
     </div>
     <div class="rc-actions">
