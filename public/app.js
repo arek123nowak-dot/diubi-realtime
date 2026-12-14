@@ -104,6 +104,16 @@ let captionSegments = [];
 let captionRevealIndex = 0;
 let captionsPollTimer = null;
 
+// Lets clicking an earlier transcript row's timestamp (YouTube only - see
+// wireRowTimestampSeek) jump the video back there without re-recording
+// content that's already been transcribed. transcriptCoverageEndMs is the
+// furthest point (in video time) any saved row reaches so far; seeking to
+// or past it resumes capture immediately, seeking before it plays silently
+// (no capture running at all, so nothing duplicates) until playback
+// catches back up to that point, see beginReplayCatchup().
+let transcriptCoverageEndMs = 0;
+let replayCatchupTimer = null;
+
 // Plain "Start" (no source loaded through the picker above) is the manual
 // two-tab flow: the user already has the audio playing in some other tab,
 // so the normal picker — not a preference for this tab — is what they need.
@@ -368,6 +378,7 @@ function resetToStart() {
   ytPlayer = null;
   playerPlatform = null;
   captureReady = false;
+  transcriptCoverageEndMs = 0;
   currentSessionId = null;
   currentContent = null;
   selectedPlatform = null;
@@ -753,7 +764,23 @@ function handleServerMessage(msg) {
     }
     case "transcript_final": {
       const row = claimRow(msg.segmentId);
-      if (typeof msg.elapsedMs === "number") row.tsEl.textContent = formatElapsed(msg.elapsedMs);
+      // The server's elapsedMs is wall-clock time since this WebSocket
+      // connected - accurate for one continuous session, but it restarts
+      // at 0 on every resume after Stop, which looked like the whole
+      // transcript's timeline resetting. For YouTube, the video's own
+      // playback position is the real source of truth regardless of how
+      // many times capture has paused/resumed - and it's also exactly
+      // what seekToTranscriptRow() below needs to line up with.
+      const elapsedMs =
+        playerPlatform === "youtube" && ytPlayer && typeof ytPlayer.getCurrentTime === "function"
+          ? Math.round(ytPlayer.getCurrentTime() * 1000)
+          : msg.elapsedMs;
+      if (typeof elapsedMs === "number") {
+        row.tsEl.textContent = formatElapsed(elapsedMs);
+        row.elapsedMs = elapsedMs;
+        transcriptCoverageEndMs = Math.max(transcriptCoverageEndMs, elapsedMs);
+        wireRowTimestampSeek(row);
+      }
       renderClickableWords(row.originalCell, msg.text);
       row.originalCell.classList.remove("active");
       // Lets a click on any word in this row find its way back to the
@@ -850,6 +877,48 @@ function formatElapsed(ms) {
   const mm = String(m).padStart(h > 0 ? 2 : 1, "0");
   const ss = String(s).padStart(2, "0");
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
+}
+
+/** Makes a transcript row's timestamp clickable to seek the video there -
+ * YouTube only, since that's the only source DIUBI has a controllable
+ * player for (see loadSource()/playerPlatform). Wired once per row, right
+ * after it gets a real elapsedMs. */
+function wireRowTimestampSeek(row) {
+  if (row.seekWired || playerPlatform !== "youtube") return;
+  row.seekWired = true;
+  row.tsEl.classList.add("seekable");
+  row.tsEl.title = "Kliknij, by przewinac film do tego miejsca";
+  row.tsEl.addEventListener("click", () => seekToTranscriptPoint(row.elapsedMs));
+}
+
+/** Seeks the video to `ms` and plays from there. Seeking into territory the
+ * transcript already covers doesn't restart capture - nothing would be
+ * recorded until playback catches back up to transcriptCoverageEndMs
+ * anyway, so capture just stays off until then (see beginReplayCatchup),
+ * which also means nothing can end up transcribed twice. Seeking at or
+ * past the covered range resumes capture right away since there's nothing
+ * there yet to duplicate. */
+function seekToTranscriptPoint(ms) {
+  if (playerPlatform !== "youtube" || !ytPlayer || typeof ytPlayer.seekTo !== "function") return;
+  if (typeof ms !== "number") return;
+  stop(); // clean slate - also cancels any catch-up already in progress
+  ytPlayer.seekTo(ms / 1000, true);
+  ytPlayer.playVideo();
+  if (ms >= transcriptCoverageEndMs) {
+    start({ freshSession: false });
+    return;
+  }
+  setStatus(
+    `Odtwarzam od ${formatElapsed(ms)}. Nasluch wlaczy sie sam, gdy film dogoni zapisana juz tresc (${formatElapsed(transcriptCoverageEndMs)}).`
+  );
+  replayCatchupTimer = setInterval(() => {
+    if (!ytPlayer || typeof ytPlayer.getCurrentTime !== "function") return;
+    if (ytPlayer.getCurrentTime() * 1000 >= transcriptCoverageEndMs) {
+      clearInterval(replayCatchupTimer);
+      replayCatchupTimer = null;
+      start({ freshSession: false });
+    }
+  }, 300);
 }
 
 /** Moves the in-progress "pending" row (if any) to its real segmentId once the server assigns one. */
@@ -1122,6 +1191,10 @@ function arrayBufferToBase64(buffer) {
 }
 
 function stop() {
+  if (replayCatchupTimer) {
+    clearInterval(replayCatchupTimer);
+    replayCatchupTimer = null;
+  }
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: "stop" }));
     ws.close();

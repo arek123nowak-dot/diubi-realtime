@@ -328,6 +328,10 @@
     letter-spacing: 0.02em;
   }
   .row-ts:empty { display: none; }
+  .row-ts.seekable { cursor: pointer; }
+  .row-ts.seekable:hover { color: var(--accent); text-decoration: underline; }
+  .row-ts.seekable::before { content: "▶ "; opacity: 0; }
+  .row-ts.seekable:hover::before { opacity: 1; }
   .row-cells {
     display: grid;
     grid-template-columns: 1fr 1fr;
