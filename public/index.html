@@ -726,6 +726,19 @@
   }
   .back-to-start-btn:hover { border-color: var(--accent); color: var(--text); }
   body.compact .back-to-start-btn { display: inline-block; }
+  .open-platform-btn {
+    display: none;
+    background: none;
+    border: 1px solid var(--accent);
+    color: var(--accent);
+    border-radius: 10px;
+    padding: 8px 16px;
+    font-size: 0.85rem;
+    cursor: pointer;
+    margin-top: 10px;
+  }
+  .open-platform-btn.visible { display: inline-block; }
+  .open-platform-btn:hover { background: rgba(77, 107, 255, 0.12); }
   .content-list { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
   .content-item {
     border: 1px solid var(--border);
@@ -946,6 +959,8 @@
     </div>
     <div class="source-search-results" id="sourceSearchResults"></div>
     <p class="source-search-status" id="sourceSearchStatus"></p>
+
+    <button class="open-platform-btn" id="openPlatformBtn"></button>
 
     <div class="source-input-row" id="sourceInputRow">
       <input id="sourceUrlInput" placeholder="...albo wklej link do odcinka/filmu" />

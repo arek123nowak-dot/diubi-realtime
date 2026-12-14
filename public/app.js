@@ -20,6 +20,7 @@ const backToStartBtn = document.getElementById("backToStartBtn");
 const returnCard = document.getElementById("returnCard");
 const spotifyHint = document.getElementById("spotifyHint");
 const newTabHint = document.getElementById("newTabHint");
+const openPlatformBtn = document.getElementById("openPlatformBtn");
 const sourceSearchRow = document.getElementById("sourceSearchRow");
 const sourceSearchInput = document.getElementById("sourceSearchInput");
 const sourceSearchBtn = document.getElementById("sourceSearchBtn");
@@ -128,6 +129,36 @@ const SOURCE_PLACEHOLDERS = {
   other: "Wklej dowolny link do materialu...",
 };
 
+// A source button alone used to only let you paste a link you'd already
+// found somewhere else - not actually a way to go use that platform from
+// DIUBI, which made the buttons a promise DIUBI couldn't keep for anyone
+// who didn't already have a link in hand. This opens the real app/site so
+// people can go find something, then share/paste it back in. YouTube is
+// deliberately left out - in-app search (see runYouTubeSearch) already
+// covers that need better than bouncing out would.
+const PLATFORM_HOME_URLS = {
+  facebook: { url: "https://www.facebook.com/", label: "Otworz Facebook" },
+  spotify: { url: "https://open.spotify.com/", label: "Otworz Spotify" },
+};
+
+/** Opens a URL in whatever external surface makes sense for this host -
+ * the real native app on Android (no tab/window concept in the WebView),
+ * a new browser tab elsewhere. Shared by the open-platform button and
+ * loadSource()'s Facebook/"other"/native-Spotify path. */
+function openExternally(url) {
+  if (window.DiubiNative && typeof window.DiubiNative.openExternalUrl === "function") {
+    window.DiubiNative.openExternalUrl(url);
+    return true;
+  }
+  window.open(url, "_blank", "noopener");
+  return false;
+}
+
+openPlatformBtn?.addEventListener("click", () => {
+  const target = PLATFORM_HOME_URLS[selectedPlatform];
+  if (target) openExternally(target.url);
+});
+
 sourceBtns.forEach((btn) => {
   btn.addEventListener("click", () => {
     selectedPlatform = btn.dataset.platform;
@@ -146,6 +177,9 @@ sourceBtns.forEach((btn) => {
     // link in a new tab and rely on the same two-tab capture flow that
     // already exists for plain Start with no picked source.
     newTabHint.classList.toggle("visible", selectedPlatform === "facebook" || selectedPlatform === "other");
+    const homeTarget = PLATFORM_HOME_URLS[selectedPlatform];
+    openPlatformBtn.classList.toggle("visible", !!homeTarget);
+    if (homeTarget) openPlatformBtn.textContent = homeTarget.label;
     // Search-inside-DIUBI only exists for YouTube so far (see
     // /api/youtube-search) - everything else keeps the plain paste-a-link flow.
     const showSearch = selectedPlatform === "youtube";
@@ -235,7 +269,7 @@ function loadSource() {
   stopCaptionsPlayback();
   collapseSourcePicker();
 
-  const nativeExternalOpen = window.DiubiNative && typeof window.DiubiNative.openExternalUrl === "function";
+  const nativeExternalOpen = !!(window.DiubiNative && typeof window.DiubiNative.openExternalUrl === "function");
 
   // Facebook/"other" never get an inline embed (see below for why), and on
   // Android, Spotify joins them: its embed widget is capped to a 30-second
@@ -273,13 +307,12 @@ function loadSource() {
     // handles it" call instead of a browser tab, see MainActivity.kt
     // JsBridge.openExternalUrl. On desktop/mobile web, window.open() is the
     // right call since getDisplayMedia's picker works at the tab level.
-    if (nativeExternalOpen) {
-      window.DiubiNative.openExternalUrl(url);
-      setStatus(`Otworzylem material (${label}) w innej aplikacji. Odtworz go tam, wroc do DIUBI, kliknij Start i zezwol na przechwytywanie dzwieku.`);
-    } else {
-      window.open(url, "_blank", "noopener");
-      setStatus(`Otworzylem material (${label}) w nowej karcie. Przelacz sie tam, odtworz go, a potem wroc tutaj, kliknij Start i wybierz te karte do nasluchu.`);
-    }
+    setStatus(
+      nativeExternalOpen
+        ? `Otworzylem material (${label}) w innej aplikacji. Odtworz go tam, wroc do DIUBI, kliknij Start i zezwol na przechwytywanie dzwieku.`
+        : `Otworzylem material (${label}) w nowej karcie. Przelacz sie tam, odtworz go, a potem wroc tutaj, kliknij Start i wybierz te karte do nasluchu.`
+    );
+    openExternally(url);
     return;
   }
 
@@ -347,6 +380,8 @@ function collapseSourcePicker() {
   document.querySelector(".source-bar").style.display = "none";
   sourceInputRow.style.display = "none";
   spotifyHint.style.display = "none";
+  newTabHint.style.display = "none";
+  openPlatformBtn.style.display = "none";
   returnCard.classList.remove("visible");
   document.body.classList.add("compact");
 }
@@ -383,6 +418,8 @@ function resetToStart() {
   sourceBtns.forEach((b) => b.classList.remove("selected"));
   sourceInputRow.classList.remove("visible");
   spotifyHint.classList.remove("visible");
+  newTabHint.classList.remove("visible");
+  openPlatformBtn.classList.remove("visible");
   sourceSearchRow.classList.remove("visible");
   sourceSearchResults.innerHTML = "";
   sourceSearchStatus.textContent = "";
@@ -391,6 +428,8 @@ function resetToStart() {
   document.querySelector(".source-bar").style.display = "";
   sourceInputRow.style.display = "";
   spotifyHint.style.display = "";
+  newTabHint.style.display = "";
+  openPlatformBtn.style.display = "";
   document.body.classList.remove("compact");
 
   rows.clear();
