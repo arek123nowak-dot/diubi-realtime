@@ -113,7 +113,11 @@ let captionsPollTimer = null;
 // catches back up to that point, see beginReplayCatchup().
 let transcriptCoverageEndMs = 0;
 let replayCatchupTimer = null;
-let replayHighlightedRow = null; // the row currently marked "now replaying" - see updateReplayHighlight()
+let replayHighlightedRow = null; // the row currently marked "now replaying" - see applyReplayHighlight()
+// A fixed, ordered snapshot of the transcript taken when a catch-up starts,
+// and a pointer into it that only ever advances - see seekToTranscriptPoint.
+let replaySequence = [];
+let replaySequenceIndex = -1;
 
 // Plain "Start" (no source loaded through the picker above) is the manual
 // two-tab flow: the user already has the audio playing in some other tab,
@@ -889,18 +893,19 @@ function wireRowTimestampSeek(row) {
   row.seekWired = true;
   row.tsEl.classList.add("seekable");
   row.tsEl.title = "Kliknij, by przewinac film do tego miejsca";
-  row.tsEl.addEventListener("click", () => seekToTranscriptPoint(row.elapsedMs));
+  row.tsEl.addEventListener("click", () => seekToTranscriptPoint(row));
 }
 
-/** Seeks the video to `ms` and plays from there. Seeking into territory the
- * transcript already covers doesn't restart capture - nothing would be
- * recorded until playback catches back up to transcriptCoverageEndMs
- * anyway, so capture just stays off until then (see beginReplayCatchup),
+/** Seeks the video to `clickedRow`'s position and plays from there. Seeking
+ * into territory the transcript already covers doesn't restart capture -
+ * nothing would be recorded until playback catches back up to
+ * transcriptCoverageEndMs anyway, so capture just stays off until then,
  * which also means nothing can end up transcribed twice. Seeking at or
  * past the covered range resumes capture right away since there's nothing
  * there yet to duplicate. */
-function seekToTranscriptPoint(ms) {
+function seekToTranscriptPoint(clickedRow) {
   if (playerPlatform !== "youtube" || !ytPlayer || typeof ytPlayer.seekTo !== "function") return;
+  const ms = clickedRow?.elapsedMs;
   if (typeof ms !== "number") return;
   stop(); // clean slate - also cancels any catch-up already in progress
   ytPlayer.seekTo(ms / 1000, true);
@@ -912,10 +917,24 @@ function seekToTranscriptPoint(ms) {
   setStatus(
     `Odtwarzam od ${formatElapsed(ms)}. Nasluch wlaczy sie sam, gdy film dogoni zapisana juz tresc (${formatElapsed(transcriptCoverageEndMs)}).`
   );
+  // A snapshot of the transcript in its own display order, not sorted by
+  // elapsedMs - that value is stamped when a segment's transcription
+  // *arrives* from the server, not when it was actually spoken, and
+  // processing latency varies per segment, so raw elapsedMs isn't always
+  // strictly increasing row to row. Walking this fixed, ordered list with
+  // a pointer that only ever moves forward (see the poll below) can't
+  // flip back and forth the way picking "whichever row has the closest
+  // elapsedMs" could.
+  replaySequence = Array.from(rows.values()).filter((r) => typeof r.elapsedMs === "number");
+  replaySequenceIndex = replaySequence.indexOf(clickedRow);
+  applyReplayHighlight();
   replayCatchupTimer = setInterval(() => {
     if (!ytPlayer || typeof ytPlayer.getCurrentTime !== "function") return;
     const nowMs = ytPlayer.getCurrentTime() * 1000;
-    updateReplayHighlight(nowMs);
+    while (replaySequenceIndex + 1 < replaySequence.length && replaySequence[replaySequenceIndex + 1].elapsedMs <= nowMs) {
+      replaySequenceIndex++;
+    }
+    applyReplayHighlight();
     if (nowMs >= transcriptCoverageEndMs) {
       clearInterval(replayCatchupTimer);
       replayCatchupTimer = null;
@@ -925,18 +944,14 @@ function seekToTranscriptPoint(ms) {
   }, 300);
 }
 
-/** Marks whichever row the video is currently replaying through - the row
- * with the latest elapsedMs at or before `nowMs` - so the already-saved
- * transcript visibly follows along as it's re-spoken, the same way
- * captions-sync mode already highlights segments in step with playback
- * (see pollCaptionPlayback). Only moves/scrolls when the row actually
- * changes, so it doesn't fight the user scrolling the transcript by hand. */
-function updateReplayHighlight(nowMs) {
-  let match = null;
-  for (const row of rows.values()) {
-    if (typeof row.elapsedMs !== "number" || row.elapsedMs > nowMs) continue;
-    if (!match || row.elapsedMs > match.elapsedMs) match = row;
-  }
+/** Marks replaySequence[replaySequenceIndex] as the row currently being
+ * re-watched, so the already-saved transcript visibly follows along as
+ * it's re-spoken - the same idea as captions-sync mode highlighting
+ * segments in step with playback (see pollCaptionPlayback). Only
+ * moves/scrolls when the row actually changes, so it doesn't fight the
+ * user scrolling the transcript by hand. */
+function applyReplayHighlight() {
+  const match = replaySequenceIndex >= 0 ? replaySequence[replaySequenceIndex] : null;
   if (match === replayHighlightedRow) return;
   if (replayHighlightedRow) replayHighlightedRow.el.classList.remove("row-replaying");
   replayHighlightedRow = match;
@@ -949,6 +964,8 @@ function updateReplayHighlight(nowMs) {
 function clearReplayHighlight() {
   if (replayHighlightedRow) replayHighlightedRow.el.classList.remove("row-replaying");
   replayHighlightedRow = null;
+  replaySequence = [];
+  replaySequenceIndex = -1;
 }
 
 /** Moves the in-progress "pending" row (if any) to its real segmentId once the server assigns one. */
