@@ -257,6 +257,26 @@
   button:disabled { opacity: 0.4; cursor: not-allowed; box-shadow: none; }
   #status { font-size: 0.85rem; color: var(--muted); margin-top: 6px; min-height: 1.2em; }
   #status.error { color: var(--error); }
+
+  /* Tighter layout once actively listening (body.compact, see
+     collapseSourcePicker()) - less empty space between the video, the
+     controls and the transcript, denser rows, so the transcript sits
+     closer to the video and more of the conversation is visible without
+     scrolling. The source-picker screen itself keeps its normal spacing -
+     only this active-listening state needs to feel dense. */
+  body.compact .player-wrap.ratio-video { height: min(28vh, 320px); }
+  body.compact .player-wrap { margin-top: 6px; }
+  body.compact .controls { margin-top: 6px; padding: 6px 10px; gap: 8px; }
+  body.compact .controls label { display: none; }
+  body.compact .controls button { padding: 7px 14px; font-size: 0.85rem; }
+  body.compact .controls #targetLang { width: 110px; padding: 5px 8px; font-size: 0.82rem; }
+  body.compact #status { margin-top: 3px; }
+  body.compact .reel-wrap { margin-top: 6px; }
+  body.compact .reel-header span { padding: 6px 14px; font-size: 0.66rem; }
+  body.compact .reel { height: min(44vh, 420px); }
+  body.compact .row-ts { padding: 4px 14px 0; font-size: 0.66rem; }
+  body.compact .cell { padding: 8px 14px; line-height: 1.35; font-size: 0.92rem; }
+
   .reel-wrap {
     width: 100%;
     max-width: 1000px;

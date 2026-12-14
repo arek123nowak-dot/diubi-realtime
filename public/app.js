@@ -218,6 +218,11 @@ let captureReady = false; // true once the server confirms OpenAI is connected
 // async gap (requestAudioCapture() -> ... -> diubiCaptureStarted()) through
 // to the openSocket() call that actually needs it - see start().
 let pendingFreshSession = false;
+// True once Android's CaptureService is actually running - see start()'s
+// native branch and stop()/resetToStart() below. Mirrors the desktop
+// displayStream staying alive across Stop: the capture session itself only
+// ends when the user actually leaves this source, not on every pause.
+let nativeCaptureActive = false;
 
 function loadSource() {
   const url = sourceUrlInput.value.trim();
@@ -348,6 +353,10 @@ function resetToStart() {
   stop();
   stopCaptionsPlayback();
   stopAllTracks();
+  if (window.DiubiNative && typeof window.DiubiNative.stopAudioCapture === "function") {
+    window.DiubiNative.stopAudioCapture();
+  }
+  nativeCaptureActive = false;
   if (ytPlayer && typeof ytPlayer.destroy === "function") ytPlayer.destroy();
   ytPlayer = null;
   playerIframe = null;
@@ -582,9 +591,17 @@ async function start(options = {}) {
   // Running inside the native Android host (see android-app/) - it has no
   // tab/screen to getDisplayMedia() from, so audio comes from its own
   // MediaProjection capture instead, fed in via diubiFeedAudioChunk().
-  // openSocket() happens once native confirms capture actually started
-  // (diubiCaptureStarted below), not optimistically here.
   if (window.DiubiNative && typeof window.DiubiNative.requestAudioCapture === "function") {
+    // CaptureService keeps running across Stop (see stop() - it no longer
+    // tears this down) so a plain resume reconnects straight away, same as
+    // desktop's reused getDisplayMedia track - without this, Android's
+    // MediaProjection consent dialog would reappear on every single Start,
+    // not just the first one for a given source.
+    if (nativeCaptureActive) {
+      setStatus("Wznawiam nasluch (bez ponownego okna zgody)...");
+      openSocket(freshSession);
+      return;
+    }
     console.log("[DIUBI native] start(): requesting native audio capture");
     setStatus("Proszę o zgode na przechwytywanie dzwieku...");
     window.DiubiNative.requestAudioCapture();
@@ -1065,6 +1082,7 @@ function diubiFeedAudioChunk(base64) {
 
 function diubiCaptureStarted() {
   console.log("[DIUBI native] diubiCaptureStarted() called");
+  nativeCaptureActive = true;
   loggedFirstNativeChunk = false;
   loggedDroppedNativeChunk = false;
   openSocket(pendingFreshSession);
@@ -1109,16 +1127,18 @@ function stop() {
     ws.send(JSON.stringify({ type: "stop" }));
     ws.close();
   }
-  if (window.DiubiNative && typeof window.DiubiNative.stopAudioCapture === "function") {
-    window.DiubiNative.stopAudioCapture();
-  }
-  // Deliberately NOT stopAllTracks() here — tearing down the capture would
-  // force a fresh getDisplayMedia() picker on the next Start (Chrome never
-  // lets a page "remember" a tab/screen-capture grant the way it can for
-  // mic/camera). Only disconnecting the audio processing graph keeps the
-  // grant alive so Start can resume instantly. Chrome's own "sharing this
-  // tab" indicator stays visible while stopped as a result — expected and
-  // correct, same as any other screen-share tool while paused, not stopped.
+  // Deliberately NOT tearing down the actual capture here (stopAllTracks()
+  // for the browser path, DiubiNative.stopAudioCapture() for the native
+  // one) - that would force a fresh permission prompt (getDisplayMedia's
+  // picker, or Android's MediaProjection consent dialog) on the very next
+  // Start. Only disconnecting the audio processing graph / letting native
+  // chunks fall on the floor (see diubiFeedAudioChunk) keeps the grant
+  // alive so Start can resume instantly, without asking again. Chrome's own
+  // "sharing this tab" indicator (and Android's "DIUBI nasluchuje"
+  // notification) stays visible while stopped as a result — expected and
+  // correct, same as any other capture tool while paused, not stopped. The
+  // actual teardown happens in resetToStart(), the real "leaving this
+  // source" moment.
   if (processorNode) processorNode.disconnect();
   if (sourceNode) sourceNode.disconnect();
   if (audioContext) audioContext.close();
