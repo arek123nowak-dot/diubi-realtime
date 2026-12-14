@@ -218,20 +218,32 @@ async function runYouTubeSearch() {
   }
 }
 
+// The YouTube Data API returns titles/channel names HTML-entity-encoded
+// (e.g. "They&#39;re", "Fury &amp; Joshua") - meant for embedding directly
+// in HTML, not for textContent, which displays entities literally instead
+// of decoding them. A <textarea> is the standard safe way to decode: its
+// content is parsed as plain text per the HTML spec (never as markup or
+// script), so this can't be used to inject anything, only to unescape it.
+function decodeHtmlEntities(str) {
+  const el = document.createElement("textarea");
+  el.innerHTML = str;
+  return el.value;
+}
+
 function renderYouTubeSearchResults(results) {
   sourceSearchResults.innerHTML = "";
   for (const r of results) {
     const row = document.createElement("div");
     row.className = "source-search-result";
     row.innerHTML = `
-      <img src="${r.thumbnail}" alt="" />
+      <img src="${escapeHtml(r.thumbnail)}" alt="" />
       <div class="ssr-text">
         <div class="ssr-title"></div>
         <div class="ssr-channel"></div>
       </div>
     `;
-    row.querySelector(".ssr-title").textContent = r.title;
-    row.querySelector(".ssr-channel").textContent = r.channelTitle;
+    row.querySelector(".ssr-title").textContent = decodeHtmlEntities(r.title);
+    row.querySelector(".ssr-channel").textContent = decodeHtmlEntities(r.channelTitle);
     row.addEventListener("click", () => {
       sourceUrlInput.value = `https://www.youtube.com/watch?v=${r.videoId}`;
       sourceSearchResults.innerHTML = "";
