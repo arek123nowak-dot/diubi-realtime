@@ -660,11 +660,13 @@
   .btn-secondary { background: #2a2f3a; color: var(--text); }
   .modal-card .modal-actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 10px;
     margin-top: 20px;
   }
   .modal-card .modal-actions button {
-    flex: 1;
+    flex: 1 1 140px;
+    min-width: 0;
     padding: 10px 14px;
   }
   .btn-remember { background: var(--accent); color: white; }
