@@ -599,7 +599,12 @@ async function explainPhrase(phrase, contextSentence, sourceLang, targetLang) {
             `Jestes nauczycielem jezyka pomagajacym zrozumiec fraze usłyszana w prawdziwej mowie${
               sourceLang ? ` (jezyk: ${sourceLang})` : ""
             }. Odpowiedz WYLACZNIE czystym obiektem JSON (bez markdown, bez komentarzy) z polami: ` +
-            `"translation" (krotkie tlumaczenie samej frazy na jezyk ${targetLang}), ` +
+            `"translation" (NAJKROTSZE, scisle tlumaczenie WYLACZNIE podanej frazy na jezyk ${targetLang} - ` +
+            `dokladnie tych slow co w polu "Fraza" ponizej, NIGDY calego zdania ani liczb/innych slow spoza niej, ` +
+            `nawet jesli fraza jest tylko czescia wiekszego zwrotu/idiomu w zdaniu - np. jesli fraza to pojedyncze ` +
+            `slowo "ciento" wyjete ze zwrotu "noventa y cinco por ciento", tlumaczysz WYLACZNIE to jedno slowo w ` +
+            `jego kontekstowym sensie (np. "procent"), a NIE cala liczbe "dziewiecdziesiat piec procent" z otoczenia; ` +
+            `szerszy sens w kontekscie zdania opisuje osobne pole "meaning" ponizej, wiec "translation" ma zostac krotkie), ` +
             `"meaning" (1-2 zdania w jezyku ${targetLang} wyjasniajace co ta fraza znaczy KONKRETNIE w podanym kontekscie, nie ogolna definicja slownikowa), ` +
             `"whyItMatters" (1-3 zdania w jezyku ${targetLang} wyjasniajace sens/intencje/implikacje CALEJ WYPOWIEDZI, w której ta fraza padla - nie powtarzaj tlumaczenia ani "meaning", skup sie na tym co autor chce przez to przekazac; opieraj sie WYLACZNIE na podanym zdaniu, nigdy nie zgaduj faktow spoza niego - jesli samo zdanie nie daje dosc kontekstu zeby to ocenic, napisz to wprost zamiast zgadywac), ` +
             `"relatedExpressions" (tablica 2-3 obiektow {"expression","translation","example"} - naturalne, uzyteczne zwroty powiazane znaczeniowo z fraza, ktorych user realnie moglby uzyc; "expression" w jezyku oryginalnej frazy, "translation" w jezyku ${targetLang}, "example" to krótkie nowe zdanie w jezyku oryginalnej frazy uzywajace tego zwrotu - NIE przypadkowe synonimy, tylko zwroty faktycznie bliskoznaczne/powiazane), ` +
