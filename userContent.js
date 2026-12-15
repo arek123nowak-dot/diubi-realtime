@@ -30,7 +30,59 @@ function writeAll(data) {
 
 function listContent(userId) {
   const all = readAll();
-  return Object.values(all[userId] || {}).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
+  // The saved transcript (see appendTranscriptRows) can get long - strip it
+  // out of the library listing, which only needs title/thumbnail/counts;
+  // fetched separately (getContentTranscript) only when actually resuming.
+  return Object.values(all[userId] || {})
+    .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)
+    .map(({ transcript, ...rest }) => rest);
+}
+
+// A long video's worth of lines, generous but bounded - keeps one very long
+// or frequently-resumed video from growing content.json without limit.
+const MAX_TRANSCRIPT_ROWS = 4000;
+
+/** Creates/refreshes a content record's basic metadata WITHOUT bumping
+ * savedPhrasesCount - unlike upsertContent, this runs the moment a live
+ * session starts transcribing something, which can happen long before (or
+ * without) the user ever saving a phrase from it, so there's somewhere for
+ * appendTranscriptRows below to attach rows to. */
+function ensureContent(userId, { contentId, source, url, title, thumbnail }) {
+  if (!contentId) return;
+  const all = readAll();
+  if (!all[userId]) all[userId] = {};
+  const existing = all[userId][contentId];
+  all[userId][contentId] = {
+    contentId,
+    source: source || existing?.source || "",
+    url: url || existing?.url || "",
+    title: title || existing?.title || "",
+    thumbnail: thumbnail || existing?.thumbnail || "",
+    lastOpenedAt: Date.now(),
+    savedPhrasesCount: existing?.savedPhrasesCount || 0,
+    transcript: existing?.transcript || [],
+  };
+  writeAll(all);
+}
+
+/** Appends newly-heard lines ({text, translation, elapsedMs}) to a content's
+ * saved transcript, so reopening the same video later (see
+ * getContentTranscript) can resume from where the user left off instead of
+ * re-transcribing - and re-paying OpenAI for - everything from the start. */
+function appendTranscriptRows(userId, contentId, newRows) {
+  if (!contentId || !Array.isArray(newRows) || !newRows.length) return;
+  const all = readAll();
+  if (!all[userId]) all[userId] = {};
+  if (!all[userId][contentId]) return; // ensureContent() should always run first
+  const existing = all[userId][contentId];
+  existing.transcript = [...(existing.transcript || []), ...newRows].slice(-MAX_TRANSCRIPT_ROWS);
+  existing.lastOpenedAt = Date.now();
+  writeAll(all);
+}
+
+function getContentTranscript(userId, contentId) {
+  const all = readAll();
+  return all[userId]?.[contentId]?.transcript || [];
 }
 
 /** Creates or refreshes one content record for `userId`, bumping its saved-
@@ -54,4 +106,4 @@ function upsertContent(userId, { contentId, source, url, title, thumbnail }) {
   writeAll(all);
 }
 
-module.exports = { listContent, upsertContent };
+module.exports = { listContent, upsertContent, ensureContent, appendTranscriptRows, getContentTranscript };

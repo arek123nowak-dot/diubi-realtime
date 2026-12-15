@@ -8,7 +8,7 @@ const { listPhrases, addPhrase, updatePhrase, deletePhrase, reassignUserId } = r
 const { getUsageMinutes, addUsageMs } = require("./usage");
 const { logAttempt, getTodayStats } = require("./trainingLog");
 const { CLIPS_DIR, saveClip, deleteClip, pcm16ToWav } = require("./clips");
-const { listContent, upsertContent } = require("./userContent");
+const { listContent, upsertContent, ensureContent, appendTranscriptRows, getContentTranscript } = require("./userContent");
 const { getPreferences, savePreferences } = require("./preferences");
 const { logEvent } = require("./analytics");
 const { ensureSrs, applySrsRating, isDueOrNew } = require("./srs");
@@ -500,6 +500,36 @@ app.get("/api/content", (req, res) => {
     return res.status(400).json({ error: "Brak userId." });
   }
   res.json(listContent(userId));
+});
+
+// Saved transcript for one piece of content (currently YouTube-only, client
+// side - see queueTranscriptPersist in app.js) - lets "Kontynuuj" resume a
+// video from where the user left off instead of re-transcribing (and
+// re-paying for) everything from 0:00. GET restores it, POST appends newly
+// heard lines as they come in during a live session.
+app.get("/api/content/:contentId/transcript", (req, res) => {
+  const userId = req.query.userId;
+  if (!userId || typeof userId !== "string") {
+    return res.status(400).json({ error: "Brak userId." });
+  }
+  res.json({ rows: getContentTranscript(userId, req.params.contentId) });
+});
+
+app.post("/api/content/:contentId/transcript", (req, res) => {
+  const { userId, source, url, title, thumbnail, rows } = req.body || {};
+  if (!userId || typeof userId !== "string") {
+    return res.status(400).json({ error: "Brak userId." });
+  }
+  if (!Array.isArray(rows) || !rows.length) {
+    return res.status(400).json({ error: "Brak rows." });
+  }
+  const contentId = req.params.contentId;
+  ensureContent(userId, { contentId, source, url, title, thumbnail });
+  const cleanRows = rows
+    .filter((r) => r && typeof r.text === "string" && r.text.trim() && typeof r.elapsedMs === "number")
+    .map((r) => ({ text: r.text.trim(), translation: typeof r.translation === "string" ? r.translation : "", elapsedMs: r.elapsedMs }));
+  appendTranscriptRows(userId, contentId, cleanRows);
+  res.status(204).end();
 });
 
 // Onboarding preferences (public/landing.html) - keyed by the same
@@ -1276,6 +1306,10 @@ class TranscriptionSession {
     // delta/completed handlers and the force-commit timer below.
     this.textBuffer = "";
     this.textBufferStartedAt = null;
+    // Last few completed source sentences, oldest first - passed to
+    // translate() as disambiguating context so a short/pronoun-only
+    // sentence doesn't get mistranslated in isolation. See emitSentence.
+    this.recentSourceSentences = [];
     this.lastDeltaAt = Date.now();
     this.hasUncommittedAudio = false;
     this.forceCommitTimer = null;
@@ -1758,7 +1792,13 @@ class TranscriptionSession {
         // find roughly where you heard something) instead of one wall of text.
         elapsedMs: Date.now() - this.startedAt,
       });
-      this.translate(trimmed, segmentId);
+      // Short/pronoun-only sentences ("Yo.", "Si.") are unintelligible in
+      // isolation - give the translator the couple of sentences right
+      // before this one as disambiguating context (see translate()), same
+      // idea as checkSentenceConfidence's own lookback window below.
+      this.translate(trimmed, segmentId, this.recentSourceSentences.slice(-2));
+      this.recentSourceSentences.push(trimmed);
+      if (this.recentSourceSentences.length > 5) this.recentSourceSentences.shift();
       this.captureClip(segmentId, trimmed, startItemId, endItemId);
       // Fire-and-forget, same pattern as abTestBatchTranscribe above - never
       // blocks the live transcript/translation. See checkSentenceConfidence.
@@ -1973,9 +2013,20 @@ class TranscriptionSession {
     }
   }
 
-  async translate(sourceText, segmentId, attempt = 1) {
+  async translate(sourceText, segmentId, contextSentences = [], attempt = 1) {
     const MAX_ATTEMPTS = 3;
     const RETRY_DELAY_MS = [500, 1500]; // before attempt 2 and attempt 3
+
+    // Short/pronoun-only sentences ("Yo.", "Si.") read as nonsense without
+    // whatever came right before them - fold in the last couple of source
+    // sentences as context, but make it unmistakable that only the LAST
+    // one gets translated, so the model doesn't start translating the
+    // context too or echoing it back.
+    const userContent = contextSentences.length
+      ? `Poprzednie zdania (tylko kontekst, NIE tlumacz ich):\n${contextSentences
+          .map((s) => `"${s}"`)
+          .join("\n")}\n\nNowe zdanie do przetlumaczenia:\n"${sourceText}"`
+      : sourceText;
 
     try {
       const response = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -1996,11 +2047,14 @@ class TranscriptionSession {
           messages: [
             {
               role: "system",
-              content: `Jestes tlumaczem napisow na zywo. Przetlumacz podane zdanie${
+              content: `Jestes tlumaczem napisow na zywo. Przetlumacz NOWE zdanie${
                 this.sourceLang ? ` z jezyka ${this.sourceLang}` : ""
-              } na jezyk docelowy: ${this.targetLang}. Odpowiedz WYLACZNIE tlumaczeniem, bez cudzyslowow i komentarzy.`,
+              } na jezyk docelowy: ${this.targetLang}. Jesli dostaniesz tez poprzednie zdania jako kontekst, ` +
+                `uzyj ich WYLACZNIE zeby poprawnie zrozumiec zaimki/odniesienia w nowym zdaniu - nie tlumacz ` +
+                `ich ani nie wlaczaj do odpowiedzi. Odpowiedz WYLACZNIE tlumaczeniem nowego zdania, bez ` +
+                `cudzyslowow i komentarzy.`,
             },
-            { role: "user", content: sourceText },
+            { role: "user", content: userContent },
           ],
         }),
       });
@@ -2044,7 +2098,7 @@ class TranscriptionSession {
       if (retryable && attempt < MAX_ATTEMPTS) {
         console.warn(`[translate] attempt ${attempt} failed (${err.message}), retrying...`);
         await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS[attempt - 1]));
-        return this.translate(sourceText, segmentId, attempt + 1);
+        return this.translate(sourceText, segmentId, contextSentences, attempt + 1);
       }
 
       console.error("[translate] error:", err.message);

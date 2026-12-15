@@ -119,6 +119,22 @@ let replayHighlightedRow = null; // the row currently marked "now replaying" - s
 let replaySequence = [];
 let replaySequenceIndex = -1;
 
+// Persists newly-heard+translated YouTube lines to the server as they
+// complete (see queueTranscriptPersist/flushTranscriptPersist below) so
+// "Kontynuuj" in Moja nauka can restore them later instead of re-listening
+// (and re-paying OpenAI for) the same video from 0:00 - see
+// applyPendingResume/restoreSavedTranscript. Scoped to YouTube only, same
+// as the rest of the seek/replay machinery above: elapsedMs only means
+// "position in the video" there.
+let pendingPersistRows = [];
+let persistFlushTimer = null;
+// Set by continueContent() when resuming a video with a saved transcript -
+// a Promise (not the resolved value) so loadSource()'s synchronous start()
+// call isn't delayed past the click that has to trigger it (getDisplayMedia
+// needs a real user gesture - see loadSource()'s own note on this).
+let pendingResumeFetch = null;
+let resumeApplied = false;
+
 // Plain "Start" (no source loaded through the picker above) is the manual
 // two-tab flow: the user already has the audio playing in some other tab,
 // so the normal picker — not a preference for this tab — is what they need.
@@ -260,9 +276,19 @@ let pendingFreshSession = false;
 // ends when the user actually leaves this source, not on every pause.
 let nativeCaptureActive = false;
 
-function loadSource() {
+function loadSource(resumeFetchPromise) {
   const url = sourceUrlInput.value.trim();
   if (!url || !selectedPlatform) return;
+
+  // Set as a parameter (not left to whatever continueContent() happened to
+  // leave behind) so there's no ordering dependency between the two, and a
+  // plain picker pick always starts clean even if an earlier "Kontynuuj"
+  // never got the chance to apply its own pending resume.
+  pendingResumeFetch = resumeFetchPromise || null;
+  resumeApplied = false;
+  pendingPersistRows = [];
+  clearTimeout(persistFlushTimer);
+  persistFlushTimer = null;
 
   // Guards against a stale captions poll timer (from a previously loaded
   // video) running against whatever gets loaded next - reachable via
@@ -373,6 +399,8 @@ function resetToStart() {
   // stop()), so the summary belongs here, not there.
   if (sessionSavedCount > 0) showSessionSummary();
   stop();
+  pendingResumeFetch = null;
+  resumeApplied = false;
   stopCaptionsPlayback();
   stopAllTracks();
   if (window.DiubiNative && typeof window.DiubiNative.stopAudioCapture === "function") {
@@ -440,10 +468,13 @@ async function setupYouTubePlayer(videoId, originalUrl) {
       // If capture was already confirmed ready before the player finished
       // loading, start it now instead of waiting on a "ready" message that
       // already came and went.
-      onReady: () => {
+      onReady: async () => {
         const data = ytPlayer.getVideoData?.();
         if (data?.title && currentContent?.contentId === videoId) currentContent.title = data.title;
-        if (captureReady) ytPlayer.playVideo();
+        if (captureReady) {
+          await applyPendingResume();
+          ytPlayer.playVideo();
+        }
       },
       onError: (e) => handleYouTubeError(e.data, originalUrl),
     },
@@ -590,9 +621,10 @@ function showEmbedBlockedFallback(originalUrl) {
 }
 
 /** Starts playback once the capture pipeline is confirmed ready, so no audio is missed. */
-function playEmbeddedSource() {
+async function playEmbeddedSource() {
   captureReady = true;
   if (playerPlatform === "youtube" && ytPlayer && ytPlayer.playVideo) {
+    await applyPendingResume();
     ytPlayer.playVideo();
   }
   // Spotify's embed needs its own SDK to control playback remotely, so for
@@ -813,6 +845,7 @@ function handleServerMessage(msg) {
         filterRow(row);
         updateTranscriptSearchCount();
       }
+      queueTranscriptPersist(row);
       pruneOldRows();
       scrollToBottom();
       break;
@@ -984,6 +1017,75 @@ function pruneOldRows() {
     const oldestId = rows.keys().next().value;
     rows.get(oldestId).el.remove();
     rows.delete(oldestId);
+  }
+}
+
+/** Queues one finished (text+translation known) row for persistence - see
+ * pendingPersistRows above. No-op for anything that isn't a real,
+ * position-anchored YouTube line (captions-sync mode already has the whole
+ * video translated up front, nothing to resume there). */
+function queueTranscriptPersist(row) {
+  if (playerPlatform !== "youtube" || captionsActive || !currentContent?.contentId) return;
+  if (typeof row.elapsedMs !== "number") return;
+  pendingPersistRows.push({
+    text: row.originalCell.textContent,
+    translation: row.translationCell.textContent,
+    elapsedMs: row.elapsedMs,
+  });
+  if (pendingPersistRows.length >= 5) flushTranscriptPersist();
+  else if (!persistFlushTimer) persistFlushTimer = setTimeout(flushTranscriptPersist, 10000);
+}
+
+/** Best-effort - a failed/lost flush just means the next "Kontynuuj" for
+ * this video re-transcribes a few extra lines instead of none, not a user-
+ * visible error worth surfacing. */
+function flushTranscriptPersist() {
+  clearTimeout(persistFlushTimer);
+  persistFlushTimer = null;
+  if (!pendingPersistRows.length || !currentContent?.contentId) return;
+  const rowsToSend = pendingPersistRows;
+  pendingPersistRows = [];
+  const { contentId, source, url, title, thumbnail } = currentContent;
+  fetch(`/api/content/${encodeURIComponent(contentId)}/transcript`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ userId: getUserId(), source, url, title, thumbnail, rows: rowsToSend }),
+  }).catch(() => {});
+}
+
+/** Repopulates the reel from a previously saved transcript (see
+ * flushTranscriptPersist) - same look/behaviour as live rows, including the
+ * seekable timestamp, just arriving all at once instead of one by one.
+ * Keyed "saved-N" rather than a real segmentId, which only this session's
+ * own live rows get. */
+function restoreSavedTranscript(savedRows) {
+  savedRows.forEach((r, i) => {
+    if (typeof r.elapsedMs !== "number" || !r.text) return;
+    const row = getOrCreateRow(`saved-${i}`);
+    renderClickableWords(row.originalCell, r.text);
+    row.translationCell.textContent = r.translation || "";
+    row.tsEl.textContent = formatElapsed(r.elapsedMs);
+    row.elapsedMs = r.elapsedMs;
+    transcriptCoverageEndMs = Math.max(transcriptCoverageEndMs, r.elapsedMs);
+    wireRowTimestampSeek(row);
+  });
+  scrollToBottom();
+}
+
+/** Applies continueContent()'s pending resume (if any) exactly once, right
+ * before the video actually starts playing - called from both places that
+ * can be the one to kick off playback (playEmbeddedSource and the YT
+ * player's own onReady), whichever fires last. Safe to call from either/
+ * both: resumeApplied makes it a no-op the second time. */
+async function applyPendingResume() {
+  if (!pendingResumeFetch || resumeApplied) return;
+  resumeApplied = true;
+  const data = await pendingResumeFetch.catch(() => null);
+  pendingResumeFetch = null;
+  if (data?.rows?.length && ytPlayer && typeof ytPlayer.seekTo === "function") {
+    restoreSavedTranscript(data.rows);
+    ytPlayer.seekTo(transcriptCoverageEndMs / 1000, true);
+    setStatus(`Wracasz do miejsca, w ktorym skonczyles (${formatElapsed(transcriptCoverageEndMs)}).`);
   }
 }
 
@@ -1238,6 +1340,7 @@ function arrayBufferToBase64(buffer) {
 }
 
 function stop() {
+  flushTranscriptPersist();
   if (replayCatchupTimer) {
     clearInterval(replayCatchupTimer);
     replayCatchupTimer = null;
@@ -1924,13 +2027,27 @@ function renderMojaNauka(card, items) {
 
 /** Resumes a past source through the same loadSource() path a fresh link
  * paste would take - not a separate "resume" code path that could drift out
- * of sync with the real one. */
+ * of sync with the real one. For YouTube, also kicks off the saved-
+ * transcript fetch (not awaited - loadSource()'s start() call has to run
+ * synchronously within this same click for getDisplayMedia's user-gesture
+ * requirement, see loadSource()) and hands the Promise through so playback
+ * can pick up where it left off instead of re-transcribing from 0:00 - see
+ * applyPendingResume. */
 function continueContent(item) {
   if (!item.url) return;
   switchTab("listen");
   selectedPlatform = item.source;
   sourceUrlInput.value = item.url;
-  loadSource();
+  let resumeFetchPromise = null;
+  if (item.source === "youtube") {
+    const videoId = extractYouTubeId(item.url);
+    if (videoId) {
+      resumeFetchPromise = fetch(`/api/content/${encodeURIComponent(videoId)}/transcript?userId=${encodeURIComponent(getUserId())}`).then(
+        (res) => (res.ok ? res.json() : { rows: [] })
+      );
+    }
+  }
+  loadSource(resumeFetchPromise);
 }
 
 // ---------------------------------------------------------------------------
