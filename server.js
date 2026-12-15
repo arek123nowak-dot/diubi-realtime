@@ -371,6 +371,35 @@ app.get("/api/training/:id/production", async (req, res) => {
 });
 
 /**
+ * Powtorka's "what does this mean" quiz (see generateMeaningOptions) -
+ * works on any saved phrase, not just Trening-ready ones (Powtorka pulls
+ * from the full set via GET /api/phrases). Generated lazily and cached on
+ * the phrase the first time it's actually needed, same pattern as
+ * productionCheck above.
+ */
+app.get("/api/phrases/:id/meaning-options", async (req, res) => {
+  const userId = req.query.userId;
+  if (!userId || typeof userId !== "string") {
+    return res.status(400).json({ error: "Brak userId." });
+  }
+  const phrase = listPhrases(userId).find((p) => p.id === req.params.id);
+  if (!phrase) return res.status(404).json({ error: "Nie znaleziono." });
+
+  if (phrase.meaningCheck?.options) {
+    return res.json(phrase.meaningCheck);
+  }
+
+  try {
+    const meaningCheck = await generateMeaningOptions(phrase.phrase, phrase.translation, phrase.sourceLang, phrase.targetLang);
+    updatePhrase(userId, req.params.id, { meaningCheck });
+    res.json(meaningCheck);
+  } catch (err) {
+    console.error(`[POWTORKA] meaning options failed for phrase="${phrase.phrase}": ${err.message}`);
+    res.status(502).json({ error: "Nie udalo sie przygotowac pytania." });
+  }
+});
+
+/**
  * Pronunciation practice: user reads a saved phrase's own context sentence
  * aloud (falling back to the AI example sentence, then the bare phrase,
  * if there's no real context one - same fallback the client uses to show
@@ -759,6 +788,64 @@ async function generateProductionCheck(phrase, translation, targetLang, sourceLa
     throw new Error("malformed production-check response from model");
   }
   return { blankedSentence: parsed.blankedSentence, acceptableAnswers };
+}
+
+/**
+ * Powtorka's quiz: "what does X mean" with 3 options, one correct - see
+ * GET /api/phrases/:id/meaning-options. Distinct from generateExercise()
+ * above, which distracts with other PHRASES that could fill a blank in a
+ * sentence (source language); this distracts with other plausible
+ * TRANSLATIONS of this same phrase (target language), since the question
+ * here is "what does this mean", not "which word fits this sentence".
+ */
+async function generateMeaningOptions(phrase, translation, sourceLang, targetLang) {
+  const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${OPENAI_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: TRANSLATION_MODEL,
+      temperature: 0.6,
+      response_format: { type: "json_object" },
+      messages: [
+        {
+          role: "system",
+          content:
+            `Tworzysz quiz "co znaczy ta fraza" z 3 opcjami, z ktorych tylko jedna jest poprawna. ` +
+            `Odpowiedz WYLACZNIE czystym obiektem JSON (bez markdown) z polem ` +
+            `"distractors" (tablica DOKLADNIE 2 stringow w jezyku "${targetLang}" - prawdopodobne, ` +
+            `ale BLEDNE tlumaczenia podanej frazy: podobnej dlugosci/formy co prawdziwe tlumaczenie, ` +
+            `na tyle wiarygodne by nie byly oczywistym zgadywaniem, ale jednoznacznie inne znaczeniowo ` +
+            `od prawdziwego tlumaczenia - NIE synonimy prawdziwego tlumaczenia).`,
+        },
+        {
+          role: "user",
+          content: `Fraza (jezyk ${sourceLang || "oryginalu"}): "${phrase}"\nPrawdziwe tlumaczenie: "${translation}"`,
+        },
+      ],
+    }),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => "");
+    throw new Error(`HTTP ${response.status}: ${errText}`);
+  }
+
+  const data = await response.json();
+  const content = data.choices?.[0]?.message?.content || "{}";
+  const parsed = JSON.parse(content);
+  const distractors = Array.isArray(parsed.distractors)
+    ? parsed.distractors.filter((d) => typeof d === "string" && d.trim()).slice(0, 2)
+    : [];
+  if (distractors.length !== 2) {
+    throw new Error("malformed meaning-options response from model");
+  }
+  const correctIndex = Math.floor(Math.random() * 3);
+  const options = distractors.map((d) => d.trim());
+  options.splice(correctIndex, 0, translation);
+  return { options, correctIndex };
 }
 
 function normalizeAnswer(text) {

@@ -2178,6 +2178,12 @@ function wireReviewNav(card) {
   });
 }
 
+/** Loads the "what does this mean" quiz for the current card (see
+ * GET /api/phrases/:id/meaning-options) - works on any saved phrase, not
+ * just the Trening-ready subset with a pre-built exercise. Blind
+ * self-assessment used to be the only option here; a real multiple-choice
+ * question is both a better memory test and lets the server grade it
+ * objectively, same as Trening already does. */
 function renderReviewPrompt(card) {
   const p = reviewQueue[reviewIndex];
   card.innerHTML = `
@@ -2185,15 +2191,56 @@ function renderReviewPrompt(card) {
     ${reviewNavHtml()}
     <p class="review-prompt">Co znaczy:</p>
     <p class="review-phrase">${escapeHtml(p.phrase)}</p>
-    <p class="review-hint">Przypomnij sobie znaczenie, zanim sprawdzisz odpowiedz.</p>
+    <p class="loading">Przygotowuje pytanie...</p>
+  `;
+  wireReviewNav(card);
+  loadReviewQuiz(card, p);
+}
+
+async function loadReviewQuiz(card, p) {
+  let data;
+  try {
+    const res = await fetch(`/api/phrases/${p.id}/meaning-options?userId=${encodeURIComponent(getUserId())}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    data = await res.json();
+  } catch (err) {
+    // Stale guard - the user may have navigated to a different card (Prev/
+    // Skip) while this was in flight.
+    if (reviewQueue[reviewIndex] !== p) return;
+    card.insertAdjacentHTML(
+      "beforeend",
+      `<p class="error-text">Nie udalo sie przygotowac pytania: ${escapeHtml(err.message)}</p>
+       <div class="modal-actions">
+         <button class="btn-secondary btn-review-retry">Sprobuj ponownie</button>
+         ${reviewIndex + 1 < reviewQueue.length ? `<button class="btn-secondary btn-review-skip">Pomin →</button>` : ""}
+         <button class="btn-close">Zamknij</button>
+       </div>`
+    );
+    card.querySelector(".loading")?.remove();
+    card.querySelector(".btn-close").addEventListener("click", () => card.closest(".modal-overlay").remove());
+    card.querySelector(".btn-review-retry")?.addEventListener("click", () => renderReviewPrompt(card));
+    card.querySelector(".btn-review-skip")?.addEventListener("click", () => {
+      reviewIndex++;
+      renderReviewPrompt(card);
+    });
+    return;
+  }
+  if (reviewQueue[reviewIndex] !== p) return; // stale guard, see above
+  renderReviewQuiz(card, p, data.options, data.correctIndex);
+}
+
+function renderReviewQuiz(card, p, options, correctIndex) {
+  card.innerHTML = `
+    <h2>🔁 Powtórka <span class="review-progress">${reviewIndex + 1} / ${reviewQueue.length}</span></h2>
+    ${reviewNavHtml()}
+    <p class="review-prompt">Co znaczy:</p>
+    <p class="review-phrase">${escapeHtml(p.phrase)}</p>
+    <div class="training-options">
+      ${options.map((opt, i) => `<button class="training-option" data-index="${i}">${escapeHtml(opt)}</button>`).join("")}
+    </div>
     <div class="modal-actions">
       ${p.hasClip ? `<button class="btn-secondary btn-play-clip">▶ Posluchaj fragmentu</button>` : ""}
-      <button class="btn-remember btn-reveal">Pokaz odpowiedz</button>
-      ${
-        reviewIndex + 1 < reviewQueue.length
-          ? `<button class="btn-secondary btn-review-skip">Pomin →</button>`
-          : ""
-      }
+      ${reviewIndex + 1 < reviewQueue.length ? `<button class="btn-secondary btn-review-skip">Pomin →</button>` : ""}
       <button class="btn-close">Zamknij</button>
     </div>
   `;
@@ -2203,7 +2250,9 @@ function renderReviewPrompt(card) {
     reviewIndex++;
     renderReviewPrompt(card);
   });
-
+  card.querySelectorAll(".training-option").forEach((btn) => {
+    btn.addEventListener("click", () => handleReviewAnswer(card, p, Number(btn.dataset.index), correctIndex, options));
+  });
   if (p.hasClip) {
     card.querySelector(".btn-play-clip").addEventListener("click", (e) => {
       let audio = card.querySelector("audio.review-audio");
@@ -2218,18 +2267,36 @@ function renderReviewPrompt(card) {
       audio.play();
     });
   }
-
-  card.querySelector(".btn-reveal").addEventListener("click", () => renderReviewAnswer(card));
 }
 
-function renderReviewAnswer(card) {
-  const p = reviewQueue[reviewIndex];
+/** Grades the quiz answer via the same endpoint Trening's multiple-choice
+ * questions already use (POST /api/training/:id/attempt, {correct}) - SRS
+ * doesn't need to know which screen an attempt came from, only whether it
+ * was right. Then re-renders as a full answer-reveal screen (same fields
+ * Powtorka always showed after "Pokaz odpowiedz"), so this is still a
+ * real review, not just a quiz with no context. */
+function handleReviewAnswer(card, p, chosenIndex, correctIndex, options) {
+  const isCorrect = chosenIndex === correctIndex;
+  fetch(`/api/training/${p.id}/attempt`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ userId: getUserId(), correct: isCorrect }),
+  }).catch(() => {});
+
   const hasNext = reviewIndex + 1 < reviewQueue.length;
   card.innerHTML = `
     <h2>🔁 Powtórka <span class="review-progress">${reviewIndex + 1} / ${reviewQueue.length}</span></h2>
     ${reviewNavHtml()}
     <p class="review-prompt">Co znaczy:</p>
     <p class="review-phrase">${escapeHtml(p.phrase)}</p>
+    <div class="training-options">
+      ${options
+        .map((opt, i) => {
+          const cls = i === correctIndex ? "correct" : i === chosenIndex ? "incorrect" : "";
+          return `<button class="training-option ${cls}" disabled>${escapeHtml(opt)}</button>`;
+        })
+        .join("")}
+    </div>
     ${p.contextSentence ? `<p class="phrase-src">${escapeHtml(p.contextSentence)}</p>` : ""}
     ${phraseSrcTranslationHtml(p.sentenceTranslation)}
     ${confidenceWarningHtml(p.lowConfidence)}
@@ -2238,46 +2305,23 @@ function renderReviewAnswer(card) {
     <div class="modal-actions">
       <button class="btn-secondary btn-review-pronounce">🎤 Cwicz wymowe</button>
     </div>
-    <p class="review-rating-prompt">Jak dobrze to pamietales?</p>
-    <div class="modal-actions review-rating-row">
-      <button class="btn-rating btn-rating-forgot" data-rating="forgot">Nie pamietam</button>
-      <button class="btn-rating btn-rating-hard" data-rating="hard">Z trudem</button>
-      <button class="btn-rating btn-rating-good" data-rating="good">Pamietam</button>
-    </div>
     <div class="modal-actions">
+      <button class="btn-remember btn-review-next">${hasNext ? "Nastepna →" : "Zakoncz powtorke"}</button>
       <button class="btn-close">Zamknij</button>
     </div>
   `;
-  card.querySelector(".btn-close").addEventListener("click", () => card.closest(".modal-overlay").remove());
-  card.querySelectorAll(".btn-rating").forEach((btn) => {
-    btn.addEventListener("click", () => handleReviewRating(card, p, btn.dataset.rating, hasNext));
-  });
-  card.querySelector(".btn-review-pronounce").addEventListener("click", () => openPronunciationPractice(p));
   wireReviewNav(card);
+  card.querySelector(".btn-close").addEventListener("click", () => card.closest(".modal-overlay").remove());
+  card.querySelector(".btn-review-pronounce").addEventListener("click", () => openPronunciationPractice(p));
+  card.querySelector(".btn-review-next").addEventListener("click", () => {
+    if (hasNext) {
+      reviewIndex++;
+      renderReviewPrompt(card);
+    } else {
+      card.closest(".modal-overlay").remove();
+    }
+  });
   wireClipAudioElements(card);
-}
-
-/** Records Powtorka's self-assessment via the same endpoint Trening's
- * quiz answers use (see server.js POST /api/training/:id/attempt) - the
- * only difference is the `rating` field instead of `correct`/`answerText`,
- * since there's no objectively-right answer to check here. */
-async function handleReviewRating(card, p, rating, hasNext) {
-  card.querySelectorAll(".btn-rating").forEach((btn) => (btn.disabled = true));
-  try {
-    await fetch(`/api/training/${p.id}/attempt`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId: getUserId(), rating }),
-    });
-  } catch {
-    // Best-effort - never block moving on to the next card over this.
-  }
-  if (hasNext) {
-    reviewIndex++;
-    renderReviewPrompt(card);
-  } else {
-    card.closest(".modal-overlay").remove();
-  }
 }
 
 // ---------------------------------------------------------------------------
