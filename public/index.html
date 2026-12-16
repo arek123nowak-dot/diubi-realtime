@@ -761,6 +761,17 @@
     cursor: pointer;
     font-size: 0.85rem;
   }
+  /* On a narrow phone, thumb (fixed) + button (also fixed, flex-shrink:0)
+     left almost nothing for .ci-info to shrink into - it has min-width:0 so
+     it dutifully collapsed instead of overflowing, but that meant the title
+     was ellipsized down to 3-4 characters. Wrapping the button onto its own
+     full-width row leaves .ci-info the whole line (minus the thumbnail) to
+     work with. */
+  @media (max-width: 520px) {
+    .content-item { flex-wrap: wrap; }
+    .content-item .ci-info { flex-basis: 140px; }
+    .content-item .ci-continue { flex: 1 1 100%; margin-top: 4px; }
+  }
 
   .return-card {
     display: none;
