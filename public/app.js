@@ -657,15 +657,21 @@ async function start(options = {}) {
     return;
   }
 
-  // Mobile browsers (Chrome/Safari on Android/iOS) don't implement
-  // getDisplayMedia at all - it's desktop-only. Without this check, the
-  // raw browser error ("...is not a function") is the only thing a mobile
-  // visitor would see, which doesn't tell them what to actually do: use
-  // the native Android app (android-app/), which captures audio via
-  // MediaProjection instead of this API - see the branch above.
-  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== "function") {
+  // Most mobile browsers don't implement getDisplayMedia at all - it's
+  // desktop-only - but confirmed in testing that Android Chrome can be the
+  // worse case: the API DOES exist there and DOES show a real screen-
+  // recording consent dialog, yet the audio track it hands back is too
+  // degraded for the ASR model to use (real video audio was audibly
+  // playing the whole time, permission was granted, and the model still
+  // produced nonsense multi-script hallucinations - not a "no audio"
+  // failure, a "garbage audio" one). Feature-detecting the function alone
+  // isn't enough to catch that, so this also blocks by platform: any
+  // Android/iOS browser is sent to the same message as a browser that
+  // lacks the API outright, regardless of what getDisplayMedia reports.
+  const isMobileBrowser = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  if (isMobileBrowser || !navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== "function") {
     setStatus(
-      "Przegladarka na telefonie nie obsluguje przechwytywania dzwieku karty. " +
+      "Przegladarka na telefonie nie obsluguje wiarygodnego przechwytywania dzwieku karty. " +
         "Na telefonie uzyj aplikacji DIUBI (Android) - na komputerze (Chrome/Edge) ta strona dziala normalnie.",
       true
     );
