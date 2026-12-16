@@ -733,6 +733,7 @@
     display: flex;
     gap: 12px;
     align-items: center;
+    position: relative;
   }
   .content-item .ci-thumb {
     width: 64px;
@@ -741,6 +742,26 @@
     object-fit: cover;
     flex-shrink: 0;
     background: #2a2f3a;
+  }
+  /* Anchored to the thumbnail's corner, not the card's (like .np-delete),
+     because on desktop the card's own top-right corner is where
+     .ci-continue sits - the thumb corner is the one spot free in every
+     layout, wrapped or not. */
+  .content-item .ci-delete {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    width: 22px;
+    height: 22px;
+    line-height: 22px;
+    text-align: center;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
+    font-size: 0.8rem;
+    cursor: pointer;
   }
   .content-item .ci-info { flex: 1; min-width: 0; }
   .content-item .ci-title {

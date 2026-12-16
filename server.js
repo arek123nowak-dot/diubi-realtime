@@ -8,7 +8,7 @@ const { listPhrases, addPhrase, updatePhrase, deletePhrase, reassignUserId } = r
 const { getUsageMinutes, addUsageMs } = require("./usage");
 const { logAttempt, getTodayStats } = require("./trainingLog");
 const { CLIPS_DIR, saveClip, deleteClip, pcm16ToWav } = require("./clips");
-const { listContent, upsertContent, ensureContent, appendTranscriptRows, getContentTranscript } = require("./userContent");
+const { listContent, upsertContent, ensureContent, appendTranscriptRows, getContentTranscript, deleteContent } = require("./userContent");
 const { getPreferences, savePreferences } = require("./preferences");
 const { logEvent } = require("./analytics");
 const { ensureSrs, applySrsRating, isDueOrNew } = require("./srs");
@@ -500,6 +500,19 @@ app.get("/api/content", (req, res) => {
     return res.status(400).json({ error: "Brak userId." });
   }
   res.json(listContent(userId));
+});
+
+// Removes one entry from Moj swiat (and its saved transcript) - added by
+// mistake, or just something the user doesn't want cluttering their
+// history anymore. Mirrors DELETE /api/phrases/:id's shape.
+app.delete("/api/content/:contentId", (req, res) => {
+  const userId = req.query.userId;
+  if (!userId || typeof userId !== "string") {
+    return res.status(400).json({ error: "Brak userId." });
+  }
+  const ok = deleteContent(userId, req.params.contentId);
+  if (!ok) return res.status(404).json({ error: "Nie znaleziono." });
+  res.status(204).end();
 });
 
 // Saved transcript for one piece of content (currently YouTube-only, client

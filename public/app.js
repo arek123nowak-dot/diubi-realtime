@@ -2019,6 +2019,7 @@ function renderMojaNauka(card, items) {
     .map(
       (it, i) => `
       <div class="content-item" data-index="${i}">
+        <button class="ci-delete" title="Usun">✕</button>
         ${it.thumbnail ? `<img class="ci-thumb" src="${escapeHtml(it.thumbnail)}" alt="" />` : `<div class="ci-thumb"></div>`}
         <div class="ci-info">
           <div class="ci-title">${escapeHtml(it.title || (it.source === "youtube" ? "YouTube" : "Material"))}</div>
@@ -2040,6 +2041,24 @@ function renderMojaNauka(card, items) {
       const item = items[Number(btn.closest(".content-item").dataset.index)];
       card.closest(".modal-overlay").remove();
       continueContent(item);
+    });
+  });
+  card.querySelectorAll(".ci-delete").forEach((btn) => {
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const el = btn.closest(".content-item");
+      const item = items[Number(el.dataset.index)];
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/content/${encodeURIComponent(item.contentId)}?userId=${encodeURIComponent(getUserId())}`, {
+          method: "DELETE",
+        });
+        if (!res.ok && res.status !== 204) throw new Error(`HTTP ${res.status}`);
+        el.remove();
+        if (!card.querySelector(".content-item")) renderMojaNauka(card, []);
+      } catch {
+        btn.disabled = false;
+      }
     });
   });
 }

@@ -88,7 +88,10 @@ function getContentTranscript(userId, contentId) {
 /** Creates or refreshes one content record for `userId`, bumping its saved-
  * phrase count. Later fields (title/thumbnail) fill in gaps rather than
  * overwrite with blanks, in case a later save for the same content arrives
- * with less metadata than the first one did. */
+ * with less metadata than the first one did. Preserves `transcript` (NOT
+ * reset to [] here) - this used to rebuild the record without carrying it
+ * over, so saving any phrase during a session silently wiped out whatever
+ * resumable transcript appendTranscriptRows had already saved for it. */
 function upsertContent(userId, { contentId, source, url, title, thumbnail }) {
   if (!contentId) return;
   const all = readAll();
@@ -102,8 +105,22 @@ function upsertContent(userId, { contentId, source, url, title, thumbnail }) {
     thumbnail: thumbnail || existing?.thumbnail || "",
     lastOpenedAt: Date.now(),
     savedPhrasesCount: (existing?.savedPhrasesCount || 0) + 1,
+    transcript: existing?.transcript || [],
   };
   writeAll(all);
 }
 
-module.exports = { listContent, upsertContent, ensureContent, appendTranscriptRows, getContentTranscript };
+/** Removes one content record (and its saved transcript) entirely - the
+ * user explicitly asking to drop something added by mistake, or that they
+ * just don't want cluttering Moj swiat anymore. Unlike deletePhrase, this
+ * has no separate clip file to clean up - transcript rows never had audio
+ * attached, only text. */
+function deleteContent(userId, contentId) {
+  const all = readAll();
+  if (!all[userId] || !all[userId][contentId]) return false;
+  delete all[userId][contentId];
+  writeAll(all);
+  return true;
+}
+
+module.exports = { listContent, upsertContent, ensureContent, appendTranscriptRows, getContentTranscript, deleteContent };
