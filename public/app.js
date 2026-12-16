@@ -1830,7 +1830,9 @@ function escapeHtml(str) {
 // Moj pamietnik: everything saved via "Zapamietaj", newest first.
 // ---------------------------------------------------------------------------
 
-notebookBtn?.addEventListener("click", openNotebook);
+// "Mój świat" (bottom nav) shows what you've explored - the content
+// library, not the word notebook; see the swap note by mojaNaukaBtn below.
+notebookBtn?.addEventListener("click", openMojaNauka);
 
 async function openNotebook() {
   const overlay = openModal(`<h2>📖 Moj pamietnik</h2><p class="loading">Wczytuje...</p>`);
@@ -1965,10 +1967,15 @@ function formatRelativeDate(ms) {
 // Just a way back in, not a tracker: no watch progress, no streaks.
 // ---------------------------------------------------------------------------
 
-mojaNaukaBtn?.addEventListener("click", openMojaNauka);
+// Swapped from their obvious-looking pairing on purpose: "Mój świat" reads
+// as "the world I've explored" (the content library below), and "Moja
+// nauka" ("my learning") reads as the words actually being learned (the
+// notebook) - the opposite of how the two buttons/handlers were first
+// wired, confirmed confusing in testing (see notebookBtn above).
+mojaNaukaBtn?.addEventListener("click", openNotebook);
 
 async function openMojaNauka() {
-  const overlay = openModal(`<h2>📚 Moja nauka</h2><p class="loading">Wczytuje...</p>`);
+  const overlay = openModal(`<h2>🌍 Mój świat</h2><p class="loading">Wczytuje...</p>`);
   const card = overlay.querySelector(".modal-card");
 
   let items;
@@ -1977,7 +1984,7 @@ async function openMojaNauka() {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     items = await res.json();
   } catch (err) {
-    card.innerHTML = `<h2>📚 Moja nauka</h2><p class="error-text">Nie udalo sie wczytac: ${escapeHtml(err.message)}</p><div class="modal-actions"><button class="btn-close">Zamknij</button></div>`;
+    card.innerHTML = `<h2>🌍 Mój świat</h2><p class="error-text">Nie udalo sie wczytac: ${escapeHtml(err.message)}</p><div class="modal-actions"><button class="btn-close">Zamknij</button></div>`;
     card.querySelector(".btn-close").addEventListener("click", () => overlay.remove());
     return;
   }
@@ -1988,7 +1995,7 @@ async function openMojaNauka() {
 function renderMojaNauka(card, items) {
   if (items.length === 0) {
     card.innerHTML = `
-      <h2>📚 Moja nauka</h2>
+      <h2>🌍 Mój świat</h2>
       <p class="notebook-empty">Jeszcze nic tu nie masz. Wroc tutaj, gdy zapiszesz pierwsza fraze z jakiegos zrodla.</p>
       <div class="modal-actions"><button class="btn-close">Zamknij</button></div>
     `;
@@ -2011,7 +2018,7 @@ function renderMojaNauka(card, items) {
     .join("");
 
   card.innerHTML = `
-    <h2>📚 Moja nauka</h2>
+    <h2>🌍 Mój świat</h2>
     <div class="content-list">${itemsHtml}</div>
     <div class="modal-actions"><button class="btn-close">Zamknij</button></div>
   `;
