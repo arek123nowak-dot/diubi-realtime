@@ -950,15 +950,21 @@ function seekToTranscriptPoint(clickedRow) {
   setStatus(
     `Odtwarzam od ${formatElapsed(ms)}. Nasluch wlaczy sie sam, gdy film dogoni zapisana juz tresc (${formatElapsed(transcriptCoverageEndMs)}).`
   );
-  // A snapshot of the transcript in its own display order, not sorted by
-  // elapsedMs - that value is stamped when a segment's transcription
-  // *arrives* from the server, not when it was actually spoken, and
-  // processing latency varies per segment, so raw elapsedMs isn't always
-  // strictly increasing row to row. Walking this fixed, ordered list with
-  // a pointer that only ever moves forward (see the poll below) can't
-  // flip back and forth the way picking "whichever row has the closest
-  // elapsedMs" could.
-  replaySequence = Array.from(rows.values()).filter((r) => typeof r.elapsedMs === "number");
+  // A snapshot of the transcript explicitly sorted by elapsedMs (NOT
+  // display/insertion order - see below) - walking this fixed list with a
+  // pointer that only ever moves forward (see the poll below) can't flip
+  // back and forth the way picking "whichever row has the closest
+  // elapsedMs" could. Display order alone used to be close enough, since
+  // within one live session elapsedMs (the moment a segment's
+  // transcription *arrives*) tracks true speech order apart from small
+  // per-segment processing-latency jitter - but a restored saved
+  // transcript (see restoreSavedTranscript) can genuinely be out of order
+  // if an earlier session re-listened to part of the video, appending
+  // rows for an already-covered timestamp after later ones - confirmed as
+  // the cause of the highlight "wandering"/going dark on a resumed video.
+  replaySequence = Array.from(rows.values())
+    .filter((r) => typeof r.elapsedMs === "number")
+    .sort((a, b) => a.elapsedMs - b.elapsedMs);
   replaySequenceIndex = replaySequence.indexOf(clickedRow);
   applyReplayHighlight();
   replayCatchupTimer = setInterval(() => {
