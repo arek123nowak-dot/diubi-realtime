@@ -18,6 +18,8 @@ const trainingBanner = document.getElementById("trainingBanner");
 const mojaNaukaBtn = document.getElementById("mojaNaukaBtn");
 const backToStartBtn = document.getElementById("backToStartBtn");
 const returnCard = document.getElementById("returnCard");
+const assistantBtn = document.getElementById("assistantBtn");
+const assistantStatus = document.getElementById("assistantStatus");
 const newTabHint = document.getElementById("newTabHint");
 const sourceSearchRow = document.getElementById("sourceSearchRow");
 const sourceSearchInput = document.getElementById("sourceSearchInput");
@@ -346,6 +348,7 @@ function loadSource(resumeFetchPromise) {
     playerWrap.innerHTML = '<div id="ytTarget"></div>';
     playerWrap.className = "player-wrap visible ratio-video";
     playerPlatform = "youtube";
+    showAssistantBtn();
     // Title fills in once the player reports it (setupYouTubePlayer's
     // onReady) - not available yet at this point.
     currentContent = {
@@ -410,6 +413,7 @@ function resetToStart() {
   if (ytPlayer && typeof ytPlayer.destroy === "function") ytPlayer.destroy();
   ytPlayer = null;
   playerPlatform = null;
+  hideAssistantBtn();
   captureReady = false;
   transcriptCoverageEndMs = 0;
   currentSessionId = null;
@@ -2537,6 +2541,208 @@ function releasePronunciationMic() {
 async function blobToBase64(blob) {
   const buffer = await blob.arrayBuffer();
   return arrayBufferToBase64(buffer);
+}
+
+// ---------------------------------------------------------------------------
+// "D" voice assistant - the half-measure version of the "Hej DIUBI" idea:
+// no always-on wake-word listening (nothing to train, nothing that can
+// false-positive on a word in the podcast itself), just a floating button
+// that's reachable from every tab. Tap it, it pauses whatever's playing and
+// records a few seconds of you asking about something you just heard
+// ("co znaczy X", optionally "... i zapisz to"), sends that up to
+// /api/assistant/command alongside the lines DIUBI already transcribed,
+// and speaks the answer back - built for the original "driving and can't
+// safely dig through a transcript" problem. Scoped to DIUBI's own YouTube
+// playback for now (see showAssistantBtn) - pausing/resuming an external
+// app (Spotify etc.) needs Android's generic media-session control, not
+// built yet.
+// ---------------------------------------------------------------------------
+
+let assistantState = "idle"; // "idle" | "recording" | "processing"
+let assistantStream = null;
+let assistantRecorder = null;
+let assistantChunks = [];
+let assistantAutoStopTimer = null;
+let assistantAudioEl = null;
+const ASSISTANT_MAX_RECORDING_MS = 6000;
+
+function showAssistantBtn() {
+  assistantBtn?.classList.add("visible");
+}
+
+function hideAssistantBtn() {
+  assistantBtn?.classList.remove("visible");
+  releaseAssistantMic();
+  setAssistantState("idle");
+  hideAssistantStatus();
+}
+
+function setAssistantState(state) {
+  assistantState = state;
+  if (!assistantBtn) return;
+  assistantBtn.classList.remove("recording", "processing");
+  if (state === "recording") assistantBtn.classList.add("recording");
+  if (state === "processing") assistantBtn.classList.add("processing");
+  assistantBtn.disabled = state === "processing";
+}
+
+function showAssistantStatus(text) {
+  if (!assistantStatus) return;
+  assistantStatus.textContent = text;
+  assistantStatus.classList.add("visible");
+}
+
+function hideAssistantStatus() {
+  assistantStatus?.classList.remove("visible");
+}
+
+function releaseAssistantMic() {
+  clearTimeout(assistantAutoStopTimer);
+  assistantAutoStopTimer = null;
+  if (assistantRecorder && assistantRecorder.state !== "inactive") {
+    assistantRecorder.onstop = null;
+    assistantRecorder.stop();
+  }
+  if (assistantStream) {
+    assistantStream.getTracks().forEach((t) => t.stop());
+    assistantStream = null;
+  }
+}
+
+/** Pauses whatever DIUBI itself is currently playing - YouTube only for
+ * now, same scope as the rest of the player-control code (ytPlayer). */
+function pausePlaybackForAssistant() {
+  if (playerPlatform === "youtube" && ytPlayer && typeof ytPlayer.pauseVideo === "function") {
+    ytPlayer.pauseVideo();
+  }
+}
+
+function resumePlaybackAfterAssistant() {
+  if (playerPlatform === "youtube" && ytPlayer && typeof ytPlayer.playVideo === "function") {
+    ytPlayer.playVideo();
+  }
+}
+
+/** Last ~15 heard lines, in the order DIUBI revealed them - works the same
+ * for live ASR rows (elapsedMs set) and captions-sync rows (no elapsedMs,
+ * see pollCaptionPlayback) since this never looks at elapsedMs at all, just
+ * text/translation/segmentId (the last of which saveToNotebook needs for
+ * clip linkage, same as the tap-a-word path already provides). */
+function recentTranscriptForAssistant() {
+  return Array.from(rows.entries())
+    .filter(([key, row]) => key !== "pending" && row.originalCell.textContent.trim())
+    .slice(-15)
+    .map(([, row]) => ({
+      segmentId: row.originalCell.dataset.segmentId ? Number(row.originalCell.dataset.segmentId) : null,
+      text: row.originalCell.textContent,
+      translation: row.translationCell.textContent,
+    }));
+}
+
+assistantBtn?.addEventListener("click", () => {
+  if (assistantState === "idle") startAssistantListening();
+  else if (assistantState === "recording") stopAssistantRecording();
+  // "processing" - button is disabled, nothing to do.
+});
+
+async function startAssistantListening() {
+  if (!micAvailable()) {
+    showAssistantStatus("Mikrofon niedostepny w tej przegladarce.");
+    return;
+  }
+  pausePlaybackForAssistant();
+  try {
+    assistantStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch {
+    showAssistantStatus("Brak zgody na mikrofon.");
+    resumePlaybackAfterAssistant();
+    return;
+  }
+  setAssistantState("recording");
+  showAssistantStatus("Sluchame... (powiedz np. 'co znaczy ...')");
+  assistantChunks = [];
+  const mimeType = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "";
+  assistantRecorder = mimeType ? new MediaRecorder(assistantStream, { mimeType }) : new MediaRecorder(assistantStream);
+  assistantRecorder.ondataavailable = (e) => {
+    if (e.data.size > 0) assistantChunks.push(e.data);
+  };
+  assistantRecorder.onstop = () => {
+    assistantStream?.getTracks().forEach((t) => t.stop());
+    assistantStream = null;
+    const blob = new Blob(assistantChunks, { type: assistantRecorder.mimeType || "audio/webm" });
+    handleAssistantRecordingDone(blob);
+  };
+  assistantRecorder.start();
+  assistantAutoStopTimer = setTimeout(stopAssistantRecording, ASSISTANT_MAX_RECORDING_MS);
+}
+
+function stopAssistantRecording() {
+  clearTimeout(assistantAutoStopTimer);
+  assistantAutoStopTimer = null;
+  if (assistantRecorder && assistantRecorder.state !== "inactive") assistantRecorder.stop();
+}
+
+async function handleAssistantRecordingDone(blob) {
+  setAssistantState("processing");
+  showAssistantStatus("Przetwarzam...");
+  let data;
+  try {
+    const audioBase64 = await blobToBase64(blob);
+    const res = await fetch("/api/assistant/command", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        userId: getUserId(),
+        audioBase64,
+        mimeType: blob.type,
+        targetLang: targetLangInput.value.trim() || "pl",
+        recentTranscript: recentTranscriptForAssistant(),
+      }),
+    });
+    data = await res.json();
+    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+  } catch (err) {
+    showAssistantStatus(`Blad: ${err.message}`);
+    setAssistantState("idle");
+    resumePlaybackAfterAssistant();
+    return;
+  }
+
+  showAssistantStatus(data.replyText || "...");
+
+  if (data.understood && data.wantsSave && data.explainData) {
+    try {
+      await saveToNotebook(data.phrase, data.contextSentence, data.explainData, data.segmentId, data.sentenceTranslation, null, false);
+      showAssistantStatus(`${data.replyText} ⭐ Zapisano.`);
+    } catch {
+      // Not fatal - the spoken explanation still happened, just the save didn't.
+    }
+  }
+
+  finishAssistantTurn(data.replyAudioBase64);
+}
+
+/** Speaks the reply (if TTS succeeded) and only resumes playback once that
+ * finishes - so the answer doesn't get talked over by the podcast starting
+ * back up. Falls back to resuming right away (after a short pause to read
+ * the status text) if there's no audio to play. */
+function finishAssistantTurn(replyAudioBase64) {
+  setAssistantState("idle");
+  if (!replyAudioBase64) {
+    setTimeout(() => {
+      resumePlaybackAfterAssistant();
+      hideAssistantStatus();
+    }, 2500);
+    return;
+  }
+  assistantAudioEl = new Audio(`data:audio/mp3;base64,${replyAudioBase64}`);
+  const onDone = () => {
+    resumePlaybackAfterAssistant();
+    hideAssistantStatus();
+  };
+  assistantAudioEl.addEventListener("ended", onDone, { once: true });
+  assistantAudioEl.addEventListener("error", onDone, { once: true });
+  assistantAudioEl.play().catch(onDone);
 }
 
 function openPronunciationPractice(p) {

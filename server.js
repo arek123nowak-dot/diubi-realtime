@@ -28,6 +28,11 @@ const DEFAULT_TARGET_LANG = process.env.TARGET_LANG || "pl";
 const DEFAULT_SOURCE_LANG = process.env.SOURCE_LANG || ""; // empty = auto-detect
 const TRANSLATION_MODEL = process.env.TRANSLATION_MODEL || "gpt-4o-mini";
 const TRANSCRIBE_MODEL = process.env.TRANSCRIBE_MODEL || "gpt-4o-transcribe";
+// Voice-assistant replies (see POST /api/assistant/command) are spoken back
+// with OpenAI TTS for now - swapping to ElevenLabs later (pending the
+// startup-grant application) only ever touches synthesizeSpeech() below.
+const TTS_MODEL = process.env.TTS_MODEL || "gpt-4o-mini-tts";
+const TTS_VOICE = process.env.TTS_VOICE || "alloy";
 const TARGET_SAMPLE_RATE = 24000; // GA API requires >= 24000; must match public/app.js
 // How many freshly-generated, not-yet-attempted Trening exercises pile up
 // before the live listening session gets one soft "your training is
@@ -443,6 +448,97 @@ app.post("/api/pronunciation/:id/attempt", async (req, res) => {
   res.json({ score, words, transcribedText, targetText, bestScore: pronunciationStats.bestScore });
 });
 
+/**
+ * The "D" floating-button voice assistant (see public/app.js's assistantBtn
+ * flow): the client pauses whatever it's listening to, records a few
+ * seconds of the user speaking a command, and posts it here along with the
+ * last ~15 lines it's already heard. This works out what they're asking
+ * about (classifyAssistantCommand), explains it (reusing explainPhrase - the
+ * exact same quality as tapping a word), and speaks the answer back
+ * (synthesizeSpeech) so the whole thing can run without the user looking at
+ * or touching the phone again until it's done - see the original "driving
+ * and can't safely dig through a transcript" problem this was built for.
+ */
+app.post("/api/assistant/command", async (req, res) => {
+  const { userId, audioBase64, mimeType, targetLang, recentTranscript } = req.body || {};
+  if (!userId || typeof userId !== "string") {
+    return res.status(400).json({ error: "Brak userId." });
+  }
+  if (!audioBase64 || typeof audioBase64 !== "string") {
+    return res.status(400).json({ error: "Brak nagrania." });
+  }
+  const lang = targetLang || DEFAULT_TARGET_LANG;
+  const lines = Array.isArray(recentTranscript)
+    ? recentTranscript.filter((r) => r && typeof r.text === "string" && r.text.trim()).slice(-15)
+    : [];
+
+  let commandText;
+  try {
+    // The command itself is spoken in the learner's own/target language,
+    // not the content's source language - that bias would work against
+    // Whisper here, so this intentionally passes `lang`, not sourceLang.
+    commandText = await transcribePronunciationAudio(audioBase64, mimeType, lang);
+  } catch (err) {
+    console.error(`[ASSISTANT] command transcription failed: ${err.message}`);
+    return res.status(502).json({ error: "Nie udalo sie przetworzyc nagrania." });
+  }
+
+  async function replyWith(replyText, extra) {
+    let replyAudioBase64 = "";
+    try {
+      replyAudioBase64 = await synthesizeSpeech(replyText);
+    } catch (err) {
+      console.error(`[ASSISTANT] TTS failed: ${err.message}`);
+    }
+    res.json({ transcript: commandText, replyText, replyAudioBase64, ...extra });
+  }
+
+  if (!lines.length) {
+    return replyWith("Nie mam jeszcze zadnego fragmentu do wyjasnienia - poczekaj az cos sie nagra.", {
+      understood: false,
+    });
+  }
+
+  let classification;
+  try {
+    classification = await classifyAssistantCommand(commandText, lines, lang);
+  } catch (err) {
+    console.error(`[ASSISTANT] classification failed: ${err.message}`);
+    return replyWith("Cos poszlo nie tak przy rozpoznawaniu polecenia. Sprobuj jeszcze raz.", { understood: false });
+  }
+
+  if (!classification.understood) {
+    return replyWith("Nie zrozumialem, o ktory fragment pytasz. Sprobuj powiedziec to inaczej.", {
+      understood: false,
+    });
+  }
+
+  const matchedLine = lines[classification.lineIndex];
+  const phrase = classification.phrase || matchedLine.text;
+
+  let explainData;
+  try {
+    explainData = await explainPhrase(phrase, matchedLine.text, "", lang);
+  } catch (err) {
+    console.error(`[ASSISTANT] explain failed for phrase="${phrase}": ${err.message}`);
+    return replyWith("Udalo mi sie zrozumiec pytanie, ale nie udalo sie przygotowac wyjasnienia.", {
+      understood: true,
+      phrase,
+    });
+  }
+
+  const replyText = `${phrase}: ${explainData.translation}. ${explainData.meaning}`.trim();
+  await replyWith(replyText, {
+    understood: true,
+    phrase,
+    contextSentence: matchedLine.text,
+    sentenceTranslation: matchedLine.translation || "",
+    segmentId: matchedLine.segmentId,
+    explainData,
+    wantsSave: classification.wantsSave,
+  });
+});
+
 /** Today's score plus a breakdown of the whole Trening set, for the
  * summary screen at the end of a session. */
 app.get("/api/training/progress", (req, res) => {
@@ -697,6 +793,92 @@ function sanitizeRelatedExpressions(value) {
       translation: typeof item.translation === "string" ? item.translation.trim() : "",
       example: typeof item.example === "string" ? item.example.trim() : "",
     }));
+}
+
+/**
+ * The "D" assistant button's brain (see POST /api/assistant/command): given
+ * what the user just said (in their own/target language, transcribed by the
+ * caller) and the last ~15 original-language lines DIUBI already heard,
+ * works out WHICH of those lines - and which exact word/phrase within it -
+ * they're asking about, and whether they also want it saved to Pamietnik.
+ * Deliberately separate from explainPhrase() - that still does the actual
+ * explaining once this has located the phrase, same prompt/quality as the
+ * tap-a-word flow, just reached by voice instead of touch.
+ */
+async function classifyAssistantCommand(commandText, recentTranscript, targetLang) {
+  const numberedLines = recentTranscript.map((r, i) => `${i}: "${r.text}"`).join("\n");
+  const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${OPENAI_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: TRANSLATION_MODEL,
+      temperature: 0.2,
+      response_format: { type: "json_object" },
+      messages: [
+        {
+          role: "system",
+          content:
+            `Sluchasz polecenia glosowego wydanego w jezyku ${targetLang} przez osobe uczaca sie jezyka przez ` +
+            `nasluchiwanie materialu (podcast/film). Dostajesz ponumerowane linie tego materialu, ktore ` +
+            `niedawno padly (w jego oryginalnym jezyku), oraz transkrypcje polecenia. Twoje zadanie: ustalic, ` +
+            `o KTORA linie i KTORE DOKLADNIE slowo/fraze W TEJ LINII chodzi uzytkownikowi (chce zrozumiec jego ` +
+            `znaczenie), oraz czy dodatkowo prosi o zapisanie go do swojego zeszytu/pamietnika. Odpowiedz ` +
+            `WYLACZNIE czystym obiektem JSON z polami: "understood" (bool - false jesli polecenie nie jest ` +
+            `prosba o wyjasnienie slowa/frazy z ponizszych linii, np. cisza, szum, cos niezwiazanego), ` +
+            `"lineIndex" (numer linii z listy, do ktorej odnosi sie pytanie - -1 jesli "understood" jest false), ` +
+            `"phrase" (dokladny fragment tekstu TEJ linii, o ktory pyta uzytkownik - jesli caly kontekst sugeruje ` +
+            `calosc linii, caly jej tekst; pusty string jesli "understood" jest false), ` +
+            `"wantsSave" (bool - true TYLKO jesli uzytkownik wyraznie poprosil o zapisanie/zapamietanie tego ` +
+            `slowa/frazy, np. "zapisz to", "dodaj do pamietnika").`,
+        },
+        {
+          role: "user",
+          content: `Linie materialu:\n${numberedLines}\n\nPolecenie uzytkownika: "${commandText}"`,
+        },
+      ],
+    }),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => "");
+    throw new Error(`HTTP ${response.status}: ${errText}`);
+  }
+
+  const data = await response.json();
+  const content = data.choices?.[0]?.message?.content || "{}";
+  const parsed = JSON.parse(content);
+  const lineIndex = Number.isInteger(parsed.lineIndex) ? parsed.lineIndex : -1;
+  const understood = Boolean(parsed.understood) && lineIndex >= 0 && lineIndex < recentTranscript.length;
+  return {
+    understood,
+    lineIndex: understood ? lineIndex : -1,
+    phrase: understood && typeof parsed.phrase === "string" ? parsed.phrase.trim() : "",
+    wantsSave: Boolean(parsed.wantsSave),
+  };
+}
+
+/** Speaks `text` aloud for the assistant's reply - OpenAI TTS for now (see
+ * TTS_MODEL/TTS_VOICE), swappable for ElevenLabs later without touching any
+ * caller. Returns a base64 mp3, same transport shape as the audio the
+ * client already sends up (audioBase64 in/out). */
+async function synthesizeSpeech(text) {
+  const response = await fetch("https://api.openai.com/v1/audio/speech", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${OPENAI_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ model: TTS_MODEL, voice: TTS_VOICE, input: text, response_format: "mp3" }),
+  });
+  if (!response.ok) {
+    const errText = await response.text().catch(() => "");
+    throw new Error(`HTTP ${response.status}: ${errText}`);
+  }
+  const buffer = Buffer.from(await response.arrayBuffer());
+  return buffer.toString("base64");
 }
 
 /**

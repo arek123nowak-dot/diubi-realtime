@@ -12,6 +12,7 @@ import android.util.Log
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -44,6 +45,26 @@ class MainActivity : AppCompatActivity() {
 
     private val requestNotificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    // WebView's getUserMedia({audio: true}) - used by both the existing
+    // "Cwicz wymowe" pronunciation practice and the new "D" voice assistant
+    // (public/app.js) - needs its OWN runtime grant on top of the manifest
+    // declaration; without it onPermissionRequest below has nothing to
+    // grant and WebChromeClient's default behaviour is to silently deny
+    // every request, which would have made mic recording look like it just
+    // does nothing when tapped, not like a recognizable permission error.
+    private var pendingPermissionRequest: PermissionRequest? = null
+    private val requestRecordAudioPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val request = pendingPermissionRequest
+            pendingPermissionRequest = null
+            if (request == null) return@registerForActivityResult
+            if (granted) {
+                request.grant(request.resources)
+            } else {
+                request.deny()
+            }
+        }
 
     private val projectionLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -110,6 +131,30 @@ class MainActivity : AppCompatActivity() {
                     "${message.message()} (${message.sourceId()}:${message.lineNumber()})"
                 )
                 return true
+            }
+
+            // The WebView's own getUserMedia({audio: true}) request lands
+            // here, separate from (and in addition to) the app's own
+            // RECORD_AUDIO runtime permission - both have to be granted, or
+            // this silently denies it by default (WebChromeClient's base
+            // implementation just ignores the request, which is why mic
+            // recording inside the WebView needs this override at all).
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val wantsAudio = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                if (!wantsAudio) {
+                    request.deny()
+                    return
+                }
+                val alreadyGranted = ContextCompat.checkSelfPermission(
+                    this@MainActivity,
+                    android.Manifest.permission.RECORD_AUDIO
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (alreadyGranted) {
+                    request.grant(request.resources)
+                } else {
+                    pendingPermissionRequest = request
+                    requestRecordAudioPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+                }
             }
         }
         webView.addJavascriptInterface(JsBridge(), "DiubiNative")
