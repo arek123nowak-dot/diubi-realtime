@@ -891,19 +891,18 @@
     width: 56px;
     height: 56px;
     border-radius: 50%;
-    border: none;
-    background: var(--accent);
-    color: #fff;
-    font-size: 1.4rem;
-    font-weight: 700;
+    border: 3px solid var(--accent);
+    background: var(--panel);
+    padding: 3px;
     cursor: pointer;
     box-shadow: var(--shadow-card);
     z-index: 100;
-    transition: background-color 0.15s ease, transform 0.15s ease;
+    transition: border-color 0.15s ease, transform 0.15s ease;
   }
+  .assistant-btn img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; }
   .assistant-btn.visible { display: block; }
-  .assistant-btn.recording { background: #d9534f; animation: assistant-pulse 1.2s ease-in-out infinite; }
-  .assistant-btn.processing { background: var(--muted); }
+  .assistant-btn.recording { border-color: #d9534f; animation: assistant-pulse 1.2s ease-in-out infinite; }
+  .assistant-btn.processing { border-color: var(--muted); }
   .assistant-btn:disabled { cursor: default; }
   @keyframes assistant-pulse {
     0%, 100% { transform: scale(1); }
@@ -1114,7 +1113,9 @@
   </section>
 
   <div id="assistantStatus" class="assistant-status"></div>
-  <button id="assistantBtn" class="assistant-btn" title="Zapytaj asystenta DIUBI (np. 'co znaczy...')">D</button>
+  <button id="assistantBtn" class="assistant-btn" title="Zapytaj asystenta DIUBI (np. 'co znaczy...')">
+    <img src="logo.png" alt="" />
+  </button>
 
   <nav class="bottom-nav">
     <button class="nav-btn active" data-tab="home"><span class="nav-icon">🏠</span>Dla Ciebie</button>
