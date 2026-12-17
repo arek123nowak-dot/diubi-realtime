@@ -2653,8 +2653,15 @@ async function startAssistantListening() {
   pausePlaybackForAssistant();
   try {
     assistantStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  } catch {
-    showAssistantStatus("Brak zgody na mikrofon.");
+  } catch (err) {
+    // TEMPORARY: showing the real error name/message instead of a single
+    // generic string - "permission denied" is only one of several reasons
+    // this can reject (no mic device, WebView/platform not supporting it,
+    // an exception inside the native onPermissionRequest bridge...), and
+    // guessing a fix blind without knowing which one actually happened
+    // would just burn another build-and-test cycle.
+    console.error("[assistant] getUserMedia failed:", err);
+    showAssistantStatus(`Blad mikrofonu: ${err.name || "?"} - ${err.message || "brak szczegolow"}`);
     resumePlaybackAfterAssistant();
     return;
   }
