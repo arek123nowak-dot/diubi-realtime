@@ -39,11 +39,24 @@ class CaptureService : Service() {
         // capture thread with each base64-encoded PCM16 mono chunk, ready to
         // hand straight to the page's diubiFeedAudioChunk(base64).
         var onAudioChunk: ((String) -> Unit)? = null
+
+        // Lets MainActivity's JsBridge reach the live instance directly
+        // (pauseForMic/resumeAfterMic below) without going through the
+        // Intent/startService round trip that's only meant for the initial
+        // MediaProjection grant - this service is a singleton in practice
+        // (one foreground capture session at a time), so a plain static
+        // reference is enough, no binder needed.
+        var instance: CaptureService? = null
     }
 
     private var mediaProjection: MediaProjection? = null
     private var audioRecord: AudioRecord? = null
     @Volatile private var running = false
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -139,6 +152,32 @@ class CaptureService : Service() {
         audioRecord?.release()
         mediaProjection?.stop()
         onAudioChunk = null
+        if (instance === this) instance = null
         super.onDestroy()
     }
-}
+
+    /** Releases just the AudioRecord (system-audio capture), keeping
+     * mediaProjection itself alive - called while the "D" assistant
+     * records a voice command, since some devices (confirmed: a Redmi/
+     * MIUI phone) refuse to open the microphone at all while this
+     * service's own AudioRecord is still holding an active capture
+     * session, failing with NotReadableError. Releasing just the
+     * AudioRecord (not the whole MediaProjection grant) means
+     * resumeForMic() below can restart capture afterward without asking
+     * the user for screen-recording consent again. */
+    fun pauseForMic() {
+        running = false
+        audioRecord?.stop()
+        audioRecord?.release()
+        audioRecord = null
+    }
+
+    /** Reverses pauseForMic() - rebuilds the AudioRecord from the same,
+     * still-valid MediaProjection and restarts the read loop. A no-op if
+     * capture was never paused (audioRecord already present) or the
+     * projection itself is gone (service fully stopped some other way). */
+    fun resumeForMic() {
+        if (audioRecord != null) return
+        val projection = mediaProjection ?: return
+        startCapture(projection)
+    }

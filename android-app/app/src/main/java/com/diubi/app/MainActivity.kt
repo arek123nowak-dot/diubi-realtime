@@ -264,6 +264,25 @@ class MainActivity : AppCompatActivity() {
             stopService(Intent(this@MainActivity, CaptureService::class.java))
         }
 
+        // Confirmed on a real device: some phones refuse to open the
+        // microphone at all while CaptureService's own AudioRecord (system-
+        // audio capture) is still active, failing getUserMedia with
+        // NotReadableError. public/app.js calls these around the "D"
+        // assistant's recording window so the two capture sessions are
+        // never open at the same time - CaptureService.pauseForMic()/
+        // resumeForMic() keep the underlying MediaProjection grant alive
+        // throughout, so this never re-triggers the screen-recording
+        // consent dialog.
+        @JavascriptInterface
+        fun pauseAudioCaptureForMic() {
+            CaptureService.instance?.pauseForMic()
+        }
+
+        @JavascriptInterface
+        fun resumeAudioCaptureAfterMic() {
+            CaptureService.instance?.resumeForMic()
+        }
+
         // The WebView has no multi-window support configured (no
         // onCreateWindow override), so window.open() from public/app.js is
         // a silent no-op here - this is what Facebook/"other" sources call

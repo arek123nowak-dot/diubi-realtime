@@ -2610,16 +2610,28 @@ function releaseAssistantMic() {
 }
 
 /** Pauses whatever DIUBI itself is currently playing - YouTube only for
- * now, same scope as the rest of the player-control code (ytPlayer). */
+ * now, same scope as the rest of the player-control code (ytPlayer). On
+ * the native Android app, also releases CaptureService's own system-audio
+ * AudioRecord for the recording's duration - confirmed on a real device
+ * that leaving it running makes getUserMedia fail outright (NotReadableError,
+ * "Could not start audio source"), since some phones won't open the mic
+ * while another capture session already holds one. See
+ * resumePlaybackAfterAssistant/CaptureService.pauseForMic. */
 function pausePlaybackForAssistant() {
   if (playerPlatform === "youtube" && ytPlayer && typeof ytPlayer.pauseVideo === "function") {
     ytPlayer.pauseVideo();
+  }
+  if (window.DiubiNative && typeof window.DiubiNative.pauseAudioCaptureForMic === "function") {
+    window.DiubiNative.pauseAudioCaptureForMic();
   }
 }
 
 function resumePlaybackAfterAssistant() {
   if (playerPlatform === "youtube" && ytPlayer && typeof ytPlayer.playVideo === "function") {
     ytPlayer.playVideo();
+  }
+  if (window.DiubiNative && typeof window.DiubiNative.resumeAudioCaptureAfterMic === "function") {
+    window.DiubiNative.resumeAudioCaptureAfterMic();
   }
 }
 
