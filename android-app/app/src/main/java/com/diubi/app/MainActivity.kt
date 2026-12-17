@@ -51,20 +51,21 @@ class MainActivity : AppCompatActivity() {
     // (public/app.js) - needs its OWN runtime grant on top of the manifest
     // declaration; without it onPermissionRequest below has nothing to
     // grant and WebChromeClient's default behaviour is to silently deny
-    // every request, which would have made mic recording look like it just
-    // does nothing when tapped, not like a recognizable permission error.
-    private var pendingPermissionRequest: PermissionRequest? = null
+    // every request.
+    //
+    // Confirmed in testing: asking for RECORD_AUDIO lazily, from INSIDE
+    // onPermissionRequest, fails with "NotAllowedError: Permission
+    // dismissed" even when the user taps Allow - WebView's PermissionRequest
+    // apparently doesn't survive the async round trip through the system
+    // permission dialog (the Activity losing foreground focus while that
+    // dialog is up seems to be enough for WebView to consider the original
+    // request abandoned). The fix is to ask BEFORE the WebView ever needs
+    // it - at app startup, same as the existing POST_NOTIFICATIONS request
+    // below - so that by the time a page calls getUserMedia,
+    // checkSelfPermission is already GRANTED and onPermissionRequest can
+    // resolve it immediately, with no async detour in between.
     private val requestRecordAudioPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            val request = pendingPermissionRequest
-            pendingPermissionRequest = null
-            if (request == null) return@registerForActivityResult
-            if (granted) {
-                request.grant(request.resources)
-            } else {
-                request.deny()
-            }
-        }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     private val projectionLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -136,24 +137,20 @@ class MainActivity : AppCompatActivity() {
             // The WebView's own getUserMedia({audio: true}) request lands
             // here, separate from (and in addition to) the app's own
             // RECORD_AUDIO runtime permission - both have to be granted, or
-            // this silently denies it by default (WebChromeClient's base
-            // implementation just ignores the request, which is why mic
-            // recording inside the WebView needs this override at all).
+            // this silently denies it by default. Resolved synchronously,
+            // on the spot, against whatever RECORD_AUDIO's state already is
+            // - see requestRecordAudioPermission above for why this must
+            // NOT try to request the permission lazily from here.
             override fun onPermissionRequest(request: PermissionRequest) {
                 val wantsAudio = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
-                if (!wantsAudio) {
-                    request.deny()
-                    return
-                }
                 val alreadyGranted = ContextCompat.checkSelfPermission(
                     this@MainActivity,
                     android.Manifest.permission.RECORD_AUDIO
                 ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                if (alreadyGranted) {
+                if (wantsAudio && alreadyGranted) {
                     request.grant(request.resources)
                 } else {
-                    pendingPermissionRequest = request
-                    requestRecordAudioPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+                    request.deny()
                 }
             }
         }
@@ -161,6 +158,11 @@ class MainActivity : AppCompatActivity() {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             requestNotificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestRecordAudioPermission.launch(android.Manifest.permission.RECORD_AUDIO)
         }
 
         val savedUrl = ServerConfig.getUrl(this)
