@@ -147,10 +147,26 @@ class MainActivity : AppCompatActivity() {
                     this@MainActivity,
                     android.Manifest.permission.RECORD_AUDIO
                 ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                if (wantsAudio && alreadyGranted) {
-                    request.grant(request.resources)
-                } else {
-                    request.deny()
+                // TEMPORARY: getUserMedia keeps failing with NotReadableError
+                // on a real device even with RECORD_AUDIO granted and nothing
+                // else using the mic - need to see in Logcat whether this is
+                // even reached, what resources the WebView actually asked
+                // for, and whether grant()/deny() throws anything.
+                Log.d(
+                    "DiubiWebView",
+                    "onPermissionRequest resources=${request.resources.toList()} " +
+                        "wantsAudio=$wantsAudio alreadyGranted=$alreadyGranted"
+                )
+                try {
+                    if (wantsAudio && alreadyGranted) {
+                        request.grant(request.resources)
+                        Log.d("DiubiWebView", "onPermissionRequest: granted")
+                    } else {
+                        request.deny()
+                        Log.d("DiubiWebView", "onPermissionRequest: denied")
+                    }
+                } catch (e: Exception) {
+                    Log.e("DiubiWebView", "onPermissionRequest threw: ${e.message}", e)
                 }
             }
         }
