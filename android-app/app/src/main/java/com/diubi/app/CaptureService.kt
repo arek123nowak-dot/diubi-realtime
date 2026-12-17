@@ -181,3 +181,4 @@ class CaptureService : Service() {
         val projection = mediaProjection ?: return
         startCapture(projection)
     }
+}
