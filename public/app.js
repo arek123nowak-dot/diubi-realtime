@@ -804,6 +804,18 @@ function handleServerMessage(msg) {
       break;
     case "transcript_delta": {
       const row = getOrCreateRow("pending");
+      // The FIRST delta of a new sentence arrives soon after the person
+      // actually starts speaking it - much closer to the true moment than
+      // transcript_final below, which only fires once the whole sentence
+      // AND its translation are done. Stamping the video position here
+      // (once, before any text has accumulated) and preferring it in
+      // transcript_final is what actually fixed the "highlight lags behind
+      // the video by several seconds" complaint - using the final-arrival
+      // timestamp made every row's position systematically late by however
+      // long that sentence took to finish transcribing/translating.
+      if (!row.originalCell.textContent && playerPlatform === "youtube" && ytPlayer && typeof ytPlayer.getCurrentTime === "function") {
+        row.startElapsedMs = Math.round(ytPlayer.getCurrentTime() * 1000);
+      }
       row.originalCell.textContent += msg.text;
       row.originalCell.classList.add("active");
       scrollToBottom();
@@ -818,10 +830,17 @@ function handleServerMessage(msg) {
       // playback position is the real source of truth regardless of how
       // many times capture has paused/resumed - and it's also exactly
       // what seekToTranscriptRow() below needs to line up with.
+      // Prefer the position stamped on the row's first transcript_delta
+      // (see above) over the current position now - "now" is only reached
+      // once the whole sentence has finished transcribing AND translating,
+      // which runs the replay highlight systematically behind the video by
+      // however long that took.
       const elapsedMs =
-        playerPlatform === "youtube" && ytPlayer && typeof ytPlayer.getCurrentTime === "function"
-          ? Math.round(ytPlayer.getCurrentTime() * 1000)
-          : msg.elapsedMs;
+        typeof row.startElapsedMs === "number"
+          ? row.startElapsedMs
+          : playerPlatform === "youtube" && ytPlayer && typeof ytPlayer.getCurrentTime === "function"
+            ? Math.round(ytPlayer.getCurrentTime() * 1000)
+            : msg.elapsedMs;
       if (typeof elapsedMs === "number") {
         row.tsEl.textContent = formatElapsed(elapsedMs);
         row.elapsedMs = elapsedMs;
