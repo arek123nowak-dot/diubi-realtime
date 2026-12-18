@@ -3,6 +3,13 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Confirmed on a real device: the WebView's own getUserMedia({audio:
+         true}) failed with NotReadableError ("Could not start audio
+         source") even with RECORD_AUDIO granted and onPermissionRequest
+         correctly calling request.grant() - a documented Chromium-in-
+         WebView requirement, this permission on top of RECORD_AUDIO.
+         Normal (not dangerous) permission - no runtime request needed. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
