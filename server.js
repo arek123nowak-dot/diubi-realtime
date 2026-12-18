@@ -546,12 +546,11 @@ app.post("/api/assistant/command", async (req, res) => {
     pronunciation: "",
   };
 
-  // Only skips the confirmation question if the user already explicitly
-  // asked to save in the same breath ("co znaczy X, zapisz to") - see
-  // POST /api/assistant/confirm-save for the normal, asked-every-time path.
-  const replyText = result.wantsSave
-    ? `${phrase}: ${result.translation}. ${result.meaning} Zapisalem to do pamietnika.`
-    : `${phrase}: ${result.translation}. ${result.meaning} Czy zapisac to do pamietnika? Powiedz tak albo nie.`;
+  // Always saves - asking "czy zapisac?" every single time and waiting for
+  // a second recording turned out to be more friction than it was worth
+  // (confirmed in testing): if the user bothered asking what something
+  // means, that's already a clear enough signal they want to keep it.
+  const replyText = `${phrase}: ${result.translation}. ${result.meaning} Zapisalem to do pamietnika.`;
 
   await replyWith(replyText, {
     understood: true,
@@ -560,56 +559,7 @@ app.post("/api/assistant/command", async (req, res) => {
     sentenceTranslation: matchedLine.translation || "",
     segmentId: matchedLine.segmentId,
     explainData,
-    wantsSave: result.wantsSave,
-    awaitingSaveConfirmation: !result.wantsSave,
   });
-});
-
-/**
- * The "D" button's save-confirmation follow-up: after an explanation that
- * didn't already include an explicit save request, the client records a
- * short yes/no answer and posts it here. Deliberately NOT another model
- * call - detectYesNo() is plain keyword matching, since a yes/no answer
- * doesn't need an LLM and the user is sitting through this latency mid-
- * drive. The actual save still happens client-side via the existing
- * saveToNotebook() (using the phrase/explainData the first response
- * already gave it) - this endpoint only decides yes or no and speaks the
- * confirmation.
- */
-app.post("/api/assistant/confirm-save", async (req, res) => {
-  const { userId, audioBase64, mimeType, targetLang } = req.body || {};
-  if (!userId || typeof userId !== "string") {
-    return res.status(400).json({ error: "Brak userId." });
-  }
-  if (!audioBase64 || typeof audioBase64 !== "string") {
-    return res.status(400).json({ error: "Brak nagrania." });
-  }
-  const lang = targetLang || DEFAULT_TARGET_LANG;
-
-  let answerText;
-  try {
-    answerText = await transcribePronunciationAudio(audioBase64, mimeType, lang);
-  } catch (err) {
-    console.error(`[ASSISTANT] confirm-save transcription failed: ${err.message}`);
-    return res.status(502).json({ error: "Nie udalo sie przetworzyc nagrania." });
-  }
-  const confirmed = detectYesNo(answerText);
-  console.log(`[ASSISTANT] confirm-save heard: "${answerText}" -> confirmed=${confirmed}`);
-
-  const replyText =
-    confirmed === true
-      ? "Dodalem to do pamietnika."
-      : confirmed === false
-        ? "Ok, nie zapisuje."
-        : "Nie zrozumialem, wiec nie zapisalem - mozesz dodac to recznie z pamietnika.";
-
-  let replyAudioBase64 = "";
-  try {
-    replyAudioBase64 = await synthesizeSpeech(replyText);
-  } catch (err) {
-    console.error(`[ASSISTANT] confirm-save TTS failed: ${err.message}`);
-  }
-  res.json({ confirmed: confirmed === true, replyText, replyAudioBase64 });
 });
 
 /** Today's score plus a breakdown of the whole Trening set, for the
@@ -873,22 +823,13 @@ function sanitizeRelatedExpressions(value) {
  * what the user just said (in their own/target language, transcribed by the
  * caller) and the last ~15 original-language lines DIUBI already heard,
  * works out WHICH of those lines - and which exact word/phrase within it -
- * they're asking about, and whether they also want it saved to Pamietnik.
- * Deliberately separate from explainPhrase() - that still does the actual
- * explaining once this has located the phrase, same prompt/quality as the
- * tap-a-word flow, just reached by voice instead of touch.
- */
-/**
- * Combines what used to be two separate model calls (classifyAssistantCommand
- * + explainPhrase) into one - cuts a full round trip off the "D" button's
- * reply latency, which was the single biggest complaint once the mic itself
- * started working. The explanation this returns is deliberately short
- * (translation + one-sentence meaning only, no whyItMatters/
- * relatedExpressions/example/pronunciation) - fine for the spoken reply,
- * which only ever used those two fields anyway; see POST
- * /api/assistant/command for how a voice-confirmed save still gets stored
- * with those fields simply left blank rather than paying for a second,
- * slower explainPhrase call nobody's waiting to hear.
+ * they're asking about, translates just that fragment, and gives a short
+ * explanation of it - all in one model call (combines what used to be two
+ * separate ones, classify then explainPhrase, to cut a full round trip off
+ * reply latency). The explanation is deliberately short (translation + one
+ * sentence) since it's only ever read aloud; every matched phrase gets
+ * saved to Pamietnik automatically (see the endpoint), no separate
+ * save-request field needed here.
  */
 async function classifyAndExplainCommand(commandText, recentTranscript, targetLang) {
   const numberedLines = recentTranscript.map((r, i) => `${i}: "${r.text}"`).join("\n");
@@ -919,9 +860,8 @@ async function classifyAndExplainCommand(commandText, recentTranscript, targetLa
             `jezyka). "understood" ma byc false TYLKO gdy naprawde nic sensownego nie da sie z tego wywnioskowac ` +
             `(czysty szum, cisza, cos zupelnie niezwiazane z pytaniem o znaczenie).\n\n` +
             `Twoje zadanie: ustalic, o KTORA linie i KTORE DOKLADNIE slowo/fraze W TEJ LINII chodzi uzytkownikowi ` +
-            `(chce zrozumiec jego znaczenie), przetlumaczyc TYLKO to slowo/fraze, krotko wyjasnic co ono znaczy w ` +
-            `kontekscie tej linii, oraz ustalic czy dodatkowo prosi o zapisanie go do swojego zeszytu/pamietnika. ` +
-            `Odpowiedz WYLACZNIE czystym obiektem JSON z polami: "understood" (bool), ` +
+            `(chce zrozumiec jego znaczenie), przetlumaczyc TYLKO to slowo/fraze, oraz krotko wyjasnic co ono ` +
+            `znaczy w kontekscie tej linii. Odpowiedz WYLACZNIE czystym obiektem JSON z polami: "understood" (bool), ` +
             `"lineIndex" (numer linii z listy, do ktorej odnosi sie pytanie - -1 jesli "understood" jest false), ` +
             `"phrase" (NAJKROTSZY mozliwy fragment tekstu TEJ linii ktory odpowiada temu o co pyta uzytkownik - ` +
             `domyslnie POJEDYNCZE SLOWO lub bardzo krotki zwrot, NIGDY cale zdanie, chyba ze uzytkownik WYRAZNIE ` +
@@ -930,9 +870,7 @@ async function classifyAndExplainCommand(commandText, recentTranscript, targetLa
             `"translation" (NAJKROTSZE tlumaczenie WYLACZNIE pola "phrase" na jezyk ${targetLang}, nie calej linii; ` +
             `pusty string jesli "understood" jest false), ` +
             `"meaning" (JEDNO krotkie zdanie w jezyku ${targetLang} wyjasniajace co "phrase" znaczy w kontekscie tej ` +
-            `linii; pusty string jesli "understood" jest false), ` +
-            `"wantsSave" (bool - true TYLKO jesli uzytkownik wyraznie poprosil o zapisanie/zapamietanie tego ` +
-            `slowa/frazy, np. "zapisz to", "dodaj do pamietnika").`,
+            `linii; pusty string jesli "understood" jest false).`,
         },
         {
           role: "user",
@@ -958,44 +896,7 @@ async function classifyAndExplainCommand(commandText, recentTranscript, targetLa
     phrase: understood && typeof parsed.phrase === "string" ? parsed.phrase.trim() : "",
     translation: understood && typeof parsed.translation === "string" ? parsed.translation.trim() : "",
     meaning: understood && typeof parsed.meaning === "string" ? parsed.meaning.trim() : "",
-    wantsSave: Boolean(parsed.wantsSave),
   };
-}
-
-/** a/ą, e/ę etc. stripped so keyword matching doesn't depend on whether
- * Whisper's transcription happened to include Polish diacritics - tested
- * and confirmed necessary: a bare keyword list without this missed real
- * words like "chce"/"oczywiscie" whenever Whisper wrote them as
- * "chcę"/"oczywiście" instead. */
-function stripPolishDiacritics(text) {
-  const map = { ą: "a", ć: "c", ę: "e", ł: "l", ń: "n", ó: "o", ś: "s", ź: "z", ż: "z" };
-  return text.replace(/[ąćęłńóśźż]/g, (ch) => map[ch] || ch);
-}
-
-/** Best-effort yes/no detection for the "D" button's save-confirmation
- * follow-up (see POST /api/assistant/confirm-save) - plain keyword
- * matching rather than another model call, since a yes/no answer doesn't
- * need an LLM and every extra call is latency the user is sitting through
- * mid-drive. Checks "no" words first: a longer, hedging "nie, dziekuje"
- * should never match on some unrelated "tak"-containing word first.
- * Short/common words are matched on a WORD BOUNDARY, not as a bare
- * substring - tested and confirmed necessary: plain substring matching on
- * "nie" also matched completely unrelated words like "niezwiazane".
- * Returns null (ambiguous) rather than guessing when neither list matches. */
-function detectYesNo(text) {
-  const normalized = stripPolishDiacritics((text || "").toLowerCase());
-  const hasWord = (w) => new RegExp(`\\b${w}\\b`).test(normalized);
-  // Deliberately no English "no" here - in colloquial Polish "no" alone
-  // usually means "yeah/right" (agreement filler), not negation, and this
-  // app's primary audience speaks Polish; an ambiguous answer already
-  // defaults to "don't save" below, so dropping it costs nothing unsafe.
-  const noWords = ["nie", "anuluj", "niekoniecznie"];
-  const noPhrases = ["pomin", "rezygn"];
-  const yesWords = ["tak", "yes", "ok", "okej"];
-  const yesPhrases = ["zapisz", "dodaj", "chce", "oczywiscie", "pewnie", "jasne"];
-  if (noWords.some(hasWord) || noPhrases.some((w) => normalized.includes(w))) return false;
-  if (yesWords.some(hasWord) || yesPhrases.some((w) => normalized.includes(w))) return true;
-  return null;
 }
 
 /** Speaks `text` aloud for the assistant's reply - OpenAI TTS for now (see
