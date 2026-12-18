@@ -2565,6 +2565,15 @@ let assistantChunks = [];
 let assistantAutoStopTimer = null;
 let assistantAudioEl = null;
 const ASSISTANT_MAX_RECORDING_MS = 6000;
+// Shorter window for the yes/no save-confirmation follow-up (see
+// startConfirmSaveListening) - a quick answer, not a whole question.
+const ASSISTANT_CONFIRM_RECORDING_MS = 3500;
+// Set by handleAssistantRecordingDone when the server asked "czy zapisac?"
+// instead of already saving (see awaitingSaveConfirmation) - holds exactly
+// what saveToNotebook needs, applied only if startConfirmSaveListening's
+// follow-up comes back as a yes. Cleared as soon as it's consumed, or on
+// hideAssistantBtn() if the user navigates away mid-confirmation.
+let assistantPendingSave = null;
 
 function showAssistantBtn() {
   assistantBtn?.classList.add("visible");
@@ -2575,6 +2584,7 @@ function hideAssistantBtn() {
   releaseAssistantMic();
   setAssistantState("idle");
   hideAssistantStatus();
+  assistantPendingSave = null;
 }
 
 function setAssistantState(state) {
@@ -2730,38 +2740,141 @@ async function handleAssistantRecordingDone(blob) {
   showAssistantStatus(data.replyText || "...");
 
   if (data.understood && data.wantsSave && data.explainData) {
+    // Already explicitly asked to save in the same breath ("... zapisz to")
+    // - no need to also ask the confirmation question.
     try {
       await saveToNotebook(data.phrase, data.contextSentence, data.explainData, data.segmentId, data.sentenceTranslation, null, false);
       showAssistantStatus(`${data.replyText} ⭐ Zapisano.`);
     } catch {
       // Not fatal - the spoken explanation still happened, just the save didn't.
     }
+    finishAssistantTurn(data.replyAudioBase64);
+    return;
+  }
+
+  if (data.understood && data.awaitingSaveConfirmation && data.explainData) {
+    // Didn't already ask to save - the reply (already spoken/about to be
+    // played) ends with "czy zapisac...?". Hold onto everything
+    // saveToNotebook will need, then listen for the yes/no once that
+    // finishes speaking (see finishAssistantTurn/startConfirmSaveListening).
+    assistantPendingSave = {
+      phrase: data.phrase,
+      contextSentence: data.contextSentence,
+      explainData: data.explainData,
+      segmentId: data.segmentId,
+      sentenceTranslation: data.sentenceTranslation,
+    };
+    finishAssistantTurn(data.replyAudioBase64, { thenListenForConfirmation: true });
+    return;
   }
 
   finishAssistantTurn(data.replyAudioBase64);
 }
 
-/** Speaks the reply (if TTS succeeded) and only resumes playback once that
- * finishes - so the answer doesn't get talked over by the podcast starting
- * back up. Falls back to resuming right away (after a short pause to read
- * the status text) if there's no audio to play. */
-function finishAssistantTurn(replyAudioBase64) {
+/** Speaks the reply (if TTS succeeded) and only then either resumes
+ * playback, or - if the reply just asked "czy zapisac...?" - starts
+ * listening for the yes/no answer (see startConfirmSaveListening). Either
+ * way, playback never gets talked over: it only resumes once every part of
+ * this exchange is actually done. Falls back to a short pause instead of
+ * TTS if that failed, so the flow still moves on. */
+function finishAssistantTurn(replyAudioBase64, options = {}) {
+  const { thenListenForConfirmation = false } = options;
   setAssistantState("idle");
+  const afterReply = thenListenForConfirmation
+    ? startConfirmSaveListening
+    : () => {
+        resumePlaybackAfterAssistant();
+        hideAssistantStatus();
+      };
   if (!replyAudioBase64) {
-    setTimeout(() => {
-      resumePlaybackAfterAssistant();
-      hideAssistantStatus();
-    }, 2500);
+    setTimeout(afterReply, 2500);
     return;
   }
   assistantAudioEl = new Audio(`data:audio/mp3;base64,${replyAudioBase64}`);
-  const onDone = () => {
+  assistantAudioEl.addEventListener("ended", afterReply, { once: true });
+  assistantAudioEl.addEventListener("error", afterReply, { once: true });
+  assistantAudioEl.play().catch(afterReply);
+}
+
+/** The "czy zapisac...?" follow-up: records a short yes/no answer and
+ * posts it to /api/assistant/confirm-save. Mirrors
+ * startAssistantListening()'s mic setup but doesn't re-pause playback -
+ * that's already paused from the original command and stays paused
+ * through this whole exchange. Any failure here (no mic, user never
+ * answers) falls back to resuming without saving, rather than leaving
+ * the user stuck paused with no way forward. */
+async function startConfirmSaveListening() {
+  if (!micAvailable()) {
+    assistantPendingSave = null;
     resumePlaybackAfterAssistant();
     hideAssistantStatus();
+    return;
+  }
+  try {
+    assistantStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (err) {
+    console.error("[assistant] confirm-save getUserMedia failed:", err);
+    assistantPendingSave = null;
+    resumePlaybackAfterAssistant();
+    hideAssistantStatus();
+    return;
+  }
+  setAssistantState("recording");
+  showAssistantStatus("Zapisac do pamietnika? Powiedz tak albo nie.");
+  assistantChunks = [];
+  const mimeType = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "";
+  assistantRecorder = mimeType ? new MediaRecorder(assistantStream, { mimeType }) : new MediaRecorder(assistantStream);
+  assistantRecorder.ondataavailable = (e) => {
+    if (e.data.size > 0) assistantChunks.push(e.data);
   };
-  assistantAudioEl.addEventListener("ended", onDone, { once: true });
-  assistantAudioEl.addEventListener("error", onDone, { once: true });
-  assistantAudioEl.play().catch(onDone);
+  assistantRecorder.onstop = () => {
+    assistantStream?.getTracks().forEach((t) => t.stop());
+    assistantStream = null;
+    const blob = new Blob(assistantChunks, { type: assistantRecorder.mimeType || "audio/webm" });
+    handleConfirmSaveRecordingDone(blob);
+  };
+  assistantRecorder.start();
+  assistantAutoStopTimer = setTimeout(stopAssistantRecording, ASSISTANT_CONFIRM_RECORDING_MS);
+}
+
+async function handleConfirmSaveRecordingDone(blob) {
+  setAssistantState("processing");
+  showAssistantStatus("Przetwarzam...");
+  const pending = assistantPendingSave;
+  assistantPendingSave = null;
+  let data;
+  try {
+    const audioBase64 = await blobToBase64(blob);
+    const res = await fetch("/api/assistant/confirm-save", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        userId: getUserId(),
+        audioBase64,
+        mimeType: blob.type,
+        targetLang: targetLangInput.value.trim() || "pl",
+      }),
+    });
+    data = await res.json();
+    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+  } catch (err) {
+    showAssistantStatus(`Blad: ${err.message}`);
+    setAssistantState("idle");
+    resumePlaybackAfterAssistant();
+    return;
+  }
+
+  showAssistantStatus(data.replyText || "...");
+
+  if (data.confirmed && pending) {
+    try {
+      await saveToNotebook(pending.phrase, pending.contextSentence, pending.explainData, pending.segmentId, pending.sentenceTranslation, null, false);
+    } catch {
+      // Not fatal - the spoken confirmation still happened either way.
+    }
+  }
+
+  finishAssistantTurn(data.replyAudioBase64);
 }
 
 function openPronunciationPractice(p) {
