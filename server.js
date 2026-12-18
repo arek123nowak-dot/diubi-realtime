@@ -482,6 +482,16 @@ app.post("/api/assistant/command", async (req, res) => {
     console.error(`[ASSISTANT] command transcription failed: ${err.message}`);
     return res.status(502).json({ error: "Nie udalo sie przetworzyc nagrania." });
   }
+  // TEMPORARY: unconditional logging (not just on failure) while tuning
+  // classifyAssistantCommand's match quality - need to see what Whisper
+  // actually heard and what the model matched it to, not just whether it
+  // succeeded, since a wrong-but-"understood" match looks identical to a
+  // right one from the response alone.
+  console.log(
+    `[ASSISTANT] heard: "${commandText}" (${lines.length} lines in context: ${lines
+      .map((l) => `"${l.text}"`)
+      .join(" | ")})`
+  );
 
   async function replyWith(replyText, extra) {
     let replyAudioBase64 = "";
@@ -506,6 +516,7 @@ app.post("/api/assistant/command", async (req, res) => {
     console.error(`[ASSISTANT] classification failed: ${err.message}`);
     return replyWith("Cos poszlo nie tak przy rozpoznawaniu polecenia. Sprobuj jeszcze raz.", { understood: false });
   }
+  console.log(`[ASSISTANT] classification: ${JSON.stringify(classification)}`);
 
   if (!classification.understood) {
     return replyWith("Nie zrozumialem, o ktory fragment pytasz. Sprobuj powiedziec to inaczej.", {
