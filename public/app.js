@@ -46,6 +46,7 @@ let sourceNode = null;
 let displayStream = null;
 let currentSessionId = null; // from the server's "ready" message — lets a saved phrase point back to its audio clip
 let sessionSavedCount = 0; // reset in openSocket(), shown in stop()'s end-of-session summary
+let transcriptionCompletedTracked = false; // reset in openSocket(), fires transcription_completed once per session
 // Sent right before the server closes the socket (daily limit hit, missing
 // API key, etc). ws.onclose fires moments later and used to unconditionally
 // overwrite the status bar with a generic "connection closed" - burying the
@@ -281,6 +282,8 @@ let nativeCaptureActive = false;
 function loadSource(resumeFetchPromise) {
   const url = sourceUrlInput.value.trim();
   if (!url || !selectedPlatform) return;
+
+  track("content_started", { platform: selectedPlatform });
 
   // Set as a parameter (not left to whatever continueContent() happened to
   // leave behind) so there's no ordering dependency between the two, and a
@@ -744,6 +747,7 @@ function openSocket(freshSession) {
     rows.clear();
     reelEl.innerHTML = "";
     sessionSavedCount = 0;
+    transcriptionCompletedTracked = false;
   }
   lastErrorMessage = null;
 
@@ -870,6 +874,10 @@ function handleServerMessage(msg) {
       const row = getOrCreateRow(msg.segmentId);
       row.translationCell.textContent = msg.text;
       row.translationCell.classList.remove("active");
+      if (!transcriptionCompletedTracked) {
+        transcriptionCompletedTracked = true;
+        track("transcription_completed");
+      }
       if (transcriptSearchQuery) {
         filterRow(row);
         updateTranscriptSearchCount();
@@ -1486,6 +1494,16 @@ function getUserId() {
   return id;
 }
 
+// Same /api/analytics/event endpoint and shape landing.html's track() posts
+// to - duplicated rather than shared since the two pages load independently.
+function track(event, props) {
+  fetch("/api/analytics/event", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ event, userId: getUserId(), props: props || {} }),
+  }).catch(() => {});
+}
+
 // crypto.randomUUID() is only exposed in secure contexts (https:// or
 // localhost) - throws on the native Android host, which loads the page
 // over plain http://<lan-ip> during local dev (see android-app/). Good
@@ -1679,6 +1697,8 @@ async function openExplainCard(phrase, contextSentence, segmentId, sentenceTrans
     });
     if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.error || `HTTP ${res.status}`);
     data = await res.json();
+    track("translation_viewed", { phrase });
+    if (data.meaning) track("meaning_explanation_viewed", { phrase });
   } catch (err) {
     overlay.querySelector(".modal-card").innerHTML = `
       <h2>${escapeHtml(phrase)}</h2>
@@ -1853,6 +1873,7 @@ async function saveToNotebook(phrase, contextSentence, explainData, segmentId, s
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   sessionSavedCount++;
+  track("phrase_saved", { phrase });
 }
 
 function escapeHtml(str) {
@@ -2496,6 +2517,7 @@ function handleReviewAnswer(card, p, chosenIndex, correctIndex, options) {
       reviewIndex++;
       renderReviewPrompt(card);
     } else {
+      track("review_completed", { count: reviewQueue.length });
       card.closest(".modal-overlay").remove();
     }
   });

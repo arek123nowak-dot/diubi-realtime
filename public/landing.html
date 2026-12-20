@@ -550,6 +550,8 @@ function track(event, props) {
   }).catch(function () {}); // best-effort - never blocks the UI
 }
 
+track("landing_view");
+
 function savePreferences(patch) {
   Object.assign(obState.saved, patch);
   return fetch("/api/preferences", {
@@ -598,6 +600,10 @@ function closeOnboarding() {
 }
 function finishOnboarding() {
   track('onboarding_completed');
+  // DIUBI has no separate account-creation step - finishing onboarding IS
+  // the moment an anonymous visitor becomes a tracked user, so this doubles
+  // as the funnel's signup_completed.
+  track('signup_completed');
   savePreferences({ onboardingStep: OB_STEPS.length - 1, onboardingCompletedAt: Date.now() })
     .then(function () { window.location.href = '/app'; });
 }
