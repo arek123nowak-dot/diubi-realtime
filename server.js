@@ -474,10 +474,16 @@ app.post("/api/assistant/command", async (req, res) => {
 
   let commandText;
   try {
-    // The command itself is spoken in the learner's own/target language,
-    // not the content's source language - that bias would work against
-    // Whisper here, so this intentionally passes `lang`, not sourceLang.
-    commandText = await transcribePronunciationAudio(audioBase64, mimeType, lang);
+    // No language hint here, deliberately - targetLang is what content gets
+    // TRANSLATED into, which usually matches the learner's own language but
+    // not always (e.g. someone using an English targetLang for immersion
+    // while still speaking Polish to the assistant). Forcing a wrong hint
+    // biases Whisper toward that language's phonetics and reliably produces
+    // garbled multi-script hallucinations on a correctly-spoken command in
+    // a different language - confirmed in production logs. Auto-detect has
+    // no such failure mode, since it always matches whatever was actually
+    // spoken.
+    commandText = await transcribePronunciationAudio(audioBase64, mimeType, null);
   } catch (err) {
     console.error(`[ASSISTANT] command transcription failed: ${err.message}`);
     return res.status(502).json({ error: "Nie udalo sie przetworzyc nagrania." });
