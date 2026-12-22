@@ -123,4 +123,41 @@ function deleteContent(userId, contentId) {
   return true;
 }
 
-module.exports = { listContent, upsertContent, ensureContent, appendTranscriptRows, getContentTranscript, deleteContent };
+/** Merges all of `fromUserId`'s content records into `toUserId` - used when
+ * logging in on a device that already has its own anonymous history (see
+ * server.js's /api/auth/login), so switching to a durable account doesn't
+ * silently abandon what that device had already saved. On a contentId
+ * collision (the same video saved under both ids), keeps whichever record
+ * has more saved phrases, breaking ties by whichever was opened more
+ * recently - deliberately never drops one outright, since getting the
+ * "richer" side wrong is a far smaller loss than discarding real history. */
+function reassignUserId(fromUserId, toUserId) {
+  const all = readAll();
+  const source = all[fromUserId];
+  if (!source || !Object.keys(source).length) return 0;
+  if (!all[toUserId]) all[toUserId] = {};
+  const target = all[toUserId];
+  let moved = 0;
+  for (const [contentId, record] of Object.entries(source)) {
+    const existing = target[contentId];
+    const recordWins =
+      !existing ||
+      record.savedPhrasesCount > existing.savedPhrasesCount ||
+      (record.savedPhrasesCount === existing.savedPhrasesCount && record.lastOpenedAt > existing.lastOpenedAt);
+    if (recordWins) target[contentId] = record;
+    moved++;
+  }
+  delete all[fromUserId];
+  writeAll(all);
+  return moved;
+}
+
+module.exports = {
+  listContent,
+  upsertContent,
+  ensureContent,
+  appendTranscriptRows,
+  getContentTranscript,
+  deleteContent,
+  reassignUserId,
+};

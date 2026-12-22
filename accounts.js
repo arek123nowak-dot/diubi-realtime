@@ -92,4 +92,23 @@ function deleteSession(token) {
   return true;
 }
 
-module.exports = { createAccount, verifyLogin, findAccountByUserId, createSession, deleteSession };
+/** Returns {userId} for a live, unexpired token, null otherwise - also
+ * sweeps the expired entry out so a stale session doesn't keep accumulating
+ * forever. Nothing calls this yet to actually gate a route (see server.js's
+ * resolveSession middleware) - it only attaches req.authenticatedUserId for
+ * now, logged but not enforced, so existing web/Android/extension clients
+ * that don't send a token keep working unchanged until a later pass
+ * migrates every route off the client-supplied userId. */
+function getSession(token) {
+  const sessions = readJson(SESSIONS_FILE, "{}");
+  const session = sessions[token];
+  if (!session) return null;
+  if (session.expiresAt < Date.now()) {
+    delete sessions[token];
+    writeJson(SESSIONS_FILE, sessions);
+    return null;
+  }
+  return session;
+}
+
+module.exports = { createAccount, verifyLogin, findAccountByUserId, createSession, getSession, deleteSession };

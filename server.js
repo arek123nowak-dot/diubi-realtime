@@ -8,12 +8,21 @@ const { listPhrases, addPhrase, updatePhrase, deletePhrase, reassignUserId } = r
 const { getUsageMinutes, addUsageMs } = require("./usage");
 const { logAttempt, getTodayStats } = require("./trainingLog");
 const { CLIPS_DIR, saveClip, deleteClip, pcm16ToWav } = require("./clips");
-const { listContent, upsertContent, ensureContent, appendTranscriptRows, getContentTranscript, deleteContent } = require("./userContent");
+const {
+  listContent,
+  upsertContent,
+  ensureContent,
+  appendTranscriptRows,
+  getContentTranscript,
+  deleteContent,
+  reassignUserId: reassignContentUserId,
+} = require("./userContent");
 const { getPreferences, savePreferences } = require("./preferences");
 const { logEvent } = require("./analytics");
 const { ensureSrs, applySrsRating, isDueOrNew } = require("./srs");
 const { createPairingCode, consumePairingCode } = require("./pairing");
-const { createAccount, verifyLogin, findAccountByUserId, createSession, deleteSession } = require("./accounts");
+const { createAccount, verifyLogin, findAccountByUserId, createSession, getSession, deleteSession } = require("./accounts");
+const rateLimit = require("express-rate-limit");
 const { getYouTubeCaptions } = require("./youtubeCaptions");
 const { searchYouTube, isConfigured: youtubeSearchConfigured } = require("./youtubeSearch");
 
@@ -87,6 +96,11 @@ const PRICING_USD_PER_1M = {
 };
 
 const app = express();
+// Needed for express-rate-limit (and anything else reading req.ip) to see
+// the real client address instead of Caddy's - without this every request
+// behind the reverse proxy looks like it comes from the same internal IP,
+// which would rate-limit everyone as one caller.
+app.set("trust proxy", 1);
 // Explicit routes, registered before express.static below so they win over
 // its default "serve index.html at /" behavior. Landing page at / (public-
 // facing marketing, onboarding) is a separate file from the actual app at
@@ -112,9 +126,50 @@ app.use(express.json({ limit: "5mb" }));
 app.use("/api", (req, res, next) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  // Authorization added alongside Content-Type now so a future client that
+  // starts sending its session token cross-origin (the extension) isn't
+  // silently blocked by the browser's own CORS preflight - nothing reads
+  // this header from a request yet (see resolveSession below), so adding
+  // it here is a no-op until a client actually sends it.
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
   if (req.method === "OPTIONS") return res.sendStatus(204);
   next();
+});
+
+// Foundation for session-based auth, deliberately non-blocking for now -
+// see task #44/the commercial-readiness audit. Resolves req.authenticatedUserId
+// from a bearer token when one is sent, but no route reads or enforces it
+// yet: every endpoint still works exactly as before off the client-supplied
+// userId. This exists so (1) a mismatch between a sent token's real owner
+// and the userId a request claims can be logged and noticed before
+// enforcement ever flips on, and (2) the actual route migration later is a
+// behavior change in each route, not also a new middleware to write.
+app.use("/api", (req, res, next) => {
+  const authHeader = req.headers.authorization || "";
+  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : null;
+  if (token) {
+    const session = getSession(token);
+    if (session) {
+      req.authenticatedUserId = session.userId;
+      const claimedUserId = req.body?.userId || req.query?.userId;
+      if (claimedUserId && claimedUserId !== session.userId) {
+        console.warn(
+          `[AUTH] ${req.method} ${req.path}: token belongs to userId=${session.userId} but request claims userId=${claimedUserId}`
+        );
+      }
+    } else {
+      console.warn(`[AUTH] ${req.method} ${req.path}: bearer token sent but invalid/expired`);
+    }
+  }
+  next();
+});
+
+const authRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Zbyt wiele prob. Sprobuj ponownie za kilkanascie minut." },
 });
 
 app.post("/api/explain", async (req, res) => {
@@ -741,7 +796,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // userId the client sends, same as before this existed) - that's a
 // separate hardening pass before real payments go live, tracked
 // separately, not done here.
-app.post("/api/auth/signup", (req, res) => {
+app.post("/api/auth/signup", authRateLimiter, (req, res) => {
   const { email, password, userId } = req.body || {};
   if (!userId || typeof userId !== "string") return res.status(400).json({ error: "Brak userId." });
   if (!email || typeof email !== "string" || !EMAIL_RE.test(email)) {
@@ -761,19 +816,21 @@ app.post("/api/auth/signup", (req, res) => {
   res.json({ userId, email: result.account.email, token });
 });
 
-app.post("/api/auth/login", (req, res) => {
+app.post("/api/auth/login", authRateLimiter, (req, res) => {
   const { email, password, userId } = req.body || {};
   if (!email || typeof email !== "string" || !password || typeof password !== "string") {
     return res.status(400).json({ error: "Brak email lub hasla." });
   }
   const account = verifyLogin(email, password);
   if (!account) return res.status(401).json({ error: "Nieprawidlowy email lub haslo." });
-  // Same merge pairing.js's /api/pair/connect does - whatever this device
-  // already saved anonymously (if anything) folds into the account's real
-  // id instead of being silently abandoned.
-  const movedPhrases = userId && typeof userId === "string" && userId !== account.userId ? reassignUserId(userId, account.userId) : 0;
+  // Same merge pairing.js's /api/pair/connect does for phrases, extended to
+  // content history too - a tester who used this device a while before
+  // logging in should see that history survive, not just their notebook.
+  const isDifferentDevice = userId && typeof userId === "string" && userId !== account.userId;
+  const movedPhrases = isDifferentDevice ? reassignUserId(userId, account.userId) : 0;
+  const movedContent = isDifferentDevice ? reassignContentUserId(userId, account.userId) : 0;
   const token = createSession(account.userId);
-  res.json({ userId: account.userId, email: account.email, token, movedPhrases });
+  res.json({ userId: account.userId, email: account.email, token, movedPhrases, movedContent });
 });
 
 app.post("/api/auth/logout", (req, res) => {
