@@ -13,6 +13,7 @@ const { getPreferences, savePreferences } = require("./preferences");
 const { logEvent } = require("./analytics");
 const { ensureSrs, applySrsRating, isDueOrNew } = require("./srs");
 const { createPairingCode, consumePairingCode } = require("./pairing");
+const { createAccount, verifyLogin, findAccountByUserId, createSession, deleteSession } = require("./accounts");
 const { getYouTubeCaptions } = require("./youtubeCaptions");
 const { searchYouTube, isConfigured: youtubeSearchConfigured } = require("./youtubeSearch");
 
@@ -730,6 +731,62 @@ app.post("/api/pair/connect", (req, res) => {
   // it) - nothing to merge, but not an error either.
   const movedPhrases = targetUserId === userId ? 0 : reassignUserId(userId, targetUserId);
   res.json({ mergedUserId: targetUserId, movedPhrases });
+});
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// Email+password accounts, built on top of the same anonymous userId every
+// other module already keys its data by - see accounts.js for why. Not yet
+// enforced on any existing route (every endpoint still trusts whatever
+// userId the client sends, same as before this existed) - that's a
+// separate hardening pass before real payments go live, tracked
+// separately, not done here.
+app.post("/api/auth/signup", (req, res) => {
+  const { email, password, userId } = req.body || {};
+  if (!userId || typeof userId !== "string") return res.status(400).json({ error: "Brak userId." });
+  if (!email || typeof email !== "string" || !EMAIL_RE.test(email)) {
+    return res.status(400).json({ error: "Nieprawidlowy adres email." });
+  }
+  if (!password || typeof password !== "string" || password.length < 8) {
+    return res.status(400).json({ error: "Haslo musi miec co najmniej 8 znakow." });
+  }
+  const result = createAccount(email, password, userId);
+  if (result.error === "email_taken") {
+    return res.status(409).json({ error: "Konto z tym adresem email juz istnieje." });
+  }
+  if (result.error === "already_has_account") {
+    return res.status(409).json({ error: "To urzadzenie ma juz zalozone konto - zaloguj sie zamiast zakladac nowe." });
+  }
+  const token = createSession(userId);
+  res.json({ userId, email: result.account.email, token });
+});
+
+app.post("/api/auth/login", (req, res) => {
+  const { email, password, userId } = req.body || {};
+  if (!email || typeof email !== "string" || !password || typeof password !== "string") {
+    return res.status(400).json({ error: "Brak email lub hasla." });
+  }
+  const account = verifyLogin(email, password);
+  if (!account) return res.status(401).json({ error: "Nieprawidlowy email lub haslo." });
+  // Same merge pairing.js's /api/pair/connect does - whatever this device
+  // already saved anonymously (if anything) folds into the account's real
+  // id instead of being silently abandoned.
+  const movedPhrases = userId && typeof userId === "string" && userId !== account.userId ? reassignUserId(userId, account.userId) : 0;
+  const token = createSession(account.userId);
+  res.json({ userId: account.userId, email: account.email, token, movedPhrases });
+});
+
+app.post("/api/auth/logout", (req, res) => {
+  const { token } = req.body || {};
+  if (token && typeof token === "string") deleteSession(token);
+  res.status(204).end();
+});
+
+app.get("/api/auth/me", (req, res) => {
+  const userId = req.query.userId;
+  if (!userId || typeof userId !== "string") return res.status(400).json({ error: "Brak userId." });
+  const account = findAccountByUserId(userId);
+  res.json({ email: account ? account.email : null });
 });
 
 app.delete("/api/phrases/:id", (req, res) => {

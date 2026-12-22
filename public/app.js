@@ -1913,11 +1913,12 @@ function renderNotebook(card, phrases) {
     card.innerHTML = `
       <h2>📖 Moj pamietnik</h2>
       <p class="notebook-empty">Jeszcze nic tu nie masz. Zaznacz slowo lub fraze w transkrypcji i kliknij ⭐ Zapamietaj.</p>
-      <div class="modal-actions"><button class="btn-secondary btn-pair-device">🔗 Polacz z rozszerzeniem</button></div>
+      <div class="modal-actions"><button class="btn-secondary btn-pair-device">🔗 Polacz z rozszerzeniem</button><button class="btn-secondary btn-account">👤 Konto</button></div>
       <div class="modal-actions"><button class="btn-close">Zamknij</button></div>
     `;
     card.querySelector(".btn-close").addEventListener("click", () => card.closest(".modal-overlay").remove());
     card.querySelector(".btn-pair-device").addEventListener("click", openPairingModal);
+    card.querySelector(".btn-account").addEventListener("click", openAccountModal);
     return;
   }
 
@@ -1937,11 +1938,12 @@ function renderNotebook(card, phrases) {
   card.innerHTML = `
     <h2>📖 Moj pamietnik</h2>
     <div class="notebook-list">${itemsHtml}</div>
-    <div class="modal-actions"><button class="btn-secondary btn-pair-device">🔗 Polacz z rozszerzeniem</button></div>
+    <div class="modal-actions"><button class="btn-secondary btn-pair-device">🔗 Polacz z rozszerzeniem</button><button class="btn-secondary btn-account">👤 Konto</button></div>
     <div class="modal-actions"><button class="btn-close">Zamknij</button></div>
   `;
   card.querySelector(".btn-close").addEventListener("click", () => card.closest(".modal-overlay").remove());
   card.querySelector(".btn-pair-device").addEventListener("click", openPairingModal);
+  card.querySelector(".btn-account").addEventListener("click", openAccountModal);
   card.querySelectorAll(".np-delete").forEach((btn) => {
     btn.addEventListener("click", async (e) => {
       e.stopPropagation();
@@ -1997,6 +1999,108 @@ async function openPairingModal() {
     <div class="modal-actions"><button class="btn-close">Zamknij</button></div>
   `;
   card.querySelector(".btn-close").addEventListener("click", () => overlay.remove());
+}
+
+// ---------------------------------------------------------------------------
+// Konto: email+password accounts, built on top of the same anonymous userId
+// every other feature already keys its data by (see accounts.js). Logging in
+// on a new device adopts that account's own userId going forward - whatever
+// this device had saved anonymously up to that point merges in server-side
+// (same mechanism as pairing's reassignUserId), nothing is lost.
+// ---------------------------------------------------------------------------
+
+async function openAccountModal() {
+  const overlay = openModal(`<h2>👤 Konto</h2><p class="loading">Wczytuje...</p>`);
+  const card = overlay.querySelector(".modal-card");
+
+  let me;
+  try {
+    const res = await fetch(`/api/auth/me?userId=${encodeURIComponent(getUserId())}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    me = await res.json();
+  } catch (err) {
+    card.innerHTML = `<h2>👤 Konto</h2><p class="error-text">Nie udalo sie wczytac: ${escapeHtml(err.message)}</p><div class="modal-actions"><button class="btn-close">Zamknij</button></div>`;
+    card.querySelector(".btn-close").addEventListener("click", () => overlay.remove());
+    return;
+  }
+
+  if (me.email) {
+    renderAccountLoggedIn(card, me.email);
+  } else {
+    renderAccountForm(card);
+  }
+}
+
+function renderAccountLoggedIn(card, email) {
+  card.innerHTML = `
+    <h2>👤 Konto</h2>
+    <p class="ob-text">Zalogowano jako <b>${escapeHtml(email)}</b>.</p>
+    <div class="modal-actions"><button class="btn-secondary btn-logout">Wyloguj</button></div>
+    <div class="modal-actions"><button class="btn-close">Zamknij</button></div>
+  `;
+  card.querySelector(".btn-close").addEventListener("click", () => card.closest(".modal-overlay").remove());
+  card.querySelector(".btn-logout").addEventListener("click", async () => {
+    const token = localStorage.getItem("diubi_auth_token");
+    try {
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token }),
+      });
+    } catch {
+      // Best-effort - the token just stops being useful either way once
+      // it's removed locally below.
+    }
+    localStorage.removeItem("diubi_auth_token");
+    card.closest(".modal-overlay").remove();
+  });
+}
+
+function renderAccountForm(card, errorMessage) {
+  card.innerHTML = `
+    <h2>👤 Konto</h2>
+    <p class="ob-text">Zaloz konto, zeby miec swoj pamietnik i historie na kazdym urzadzeniu.</p>
+    ${errorMessage ? `<p class="error-text">${escapeHtml(errorMessage)}</p>` : ""}
+    <input class="account-input" id="accEmail" type="email" placeholder="Email" autocomplete="email" />
+    <input class="account-input" id="accPassword" type="password" placeholder="Haslo (min. 8 znakow)" autocomplete="current-password" />
+    <div class="modal-actions">
+      <button class="btn-secondary btn-login">Zaloguj sie</button>
+      <button class="btn-remember btn-signup">Zaloz konto</button>
+    </div>
+    <div class="modal-actions"><button class="btn-close">Zamknij</button></div>
+  `;
+  card.querySelector(".btn-close").addEventListener("click", () => card.closest(".modal-overlay").remove());
+  card.querySelector(".btn-login").addEventListener("click", () => submitAccountForm(card, "/api/auth/login"));
+  card.querySelector(".btn-signup").addEventListener("click", () => submitAccountForm(card, "/api/auth/signup"));
+}
+
+async function submitAccountForm(card, endpoint) {
+  const email = card.querySelector("#accEmail").value.trim();
+  const password = card.querySelector("#accPassword").value;
+  if (!email || !password) {
+    renderAccountForm(card, "Podaj email i haslo.");
+    return;
+  }
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password, userId: getUserId() }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+    localStorage.setItem("diubi_auth_token", data.token);
+    // The account's own userId - on signup, the same one this device
+    // already had; on login from a different device, the account's
+    // original id, with whatever this device had anonymously just merged
+    // into it server-side (see /api/auth/login) - becomes this device's id
+    // going forward, so every other feature picks up the account's data
+    // with zero extra plumbing.
+    localStorage.setItem("diubi_user_id", data.userId);
+    renderAccountLoggedIn(card, data.email);
+  } catch (err) {
+    renderAccountForm(card, err.message);
+  }
 }
 
 function formatDate(ms) {
