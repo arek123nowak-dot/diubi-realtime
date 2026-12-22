@@ -742,7 +742,9 @@
         });
         const data = JSON.parse(res.text);
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-        await new Promise((resolve) => chrome.storage.local.set({ diubiUserId: data.mergedUserId }, resolve));
+        await new Promise((resolve) =>
+          chrome.storage.local.set({ diubiUserId: data.mergedUserId, diubiAuthToken: data.token }, resolve)
+        );
         card.innerHTML = `
           <h2>🔗 Polaczono</h2>
           <p class="ob-text">Twoj pamietnik z rozszerzenia jest teraz polaczony z aplikacja${data.movedPhrases > 0 ? ` - przeniesiono ${data.movedPhrases} fraz.` : "."}</p>

@@ -84,12 +84,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // manifest's host_permissions. Only an extension-context fetch (here, or
   // from a popup/options page) is exempt from the page's CSP and CORS.
   if (message.type === "api-fetch") {
-    fetch(`${BACKEND_HTTP_URL}${message.path}`, message.init)
-      .then(async (res) => {
-        const text = await res.text();
-        sendResponse({ ok: res.ok, status: res.status, text });
-      })
-      .catch((err) => sendResponse({ ok: false, status: 0, text: "", error: err.message }));
+    // Mirrors public/app.js's installAuthFetch() - attach the token from
+    // pairing (see content.js's openPairingEntryModal), if this device has
+    // one yet, to every relayed request. Nothing on the server requires it
+    // yet, same non-enforcing posture as the web/Android client.
+    chrome.storage.local.get("diubiAuthToken", ({ diubiAuthToken }) => {
+      const init = { ...message.init };
+      if (diubiAuthToken) {
+        init.headers = { ...(init.headers || {}), Authorization: `Bearer ${diubiAuthToken}` };
+      }
+      fetch(`${BACKEND_HTTP_URL}${message.path}`, init)
+        .then(async (res) => {
+          const text = await res.text();
+          sendResponse({ ok: res.ok, status: res.status, text });
+        })
+        .catch((err) => sendResponse({ ok: false, status: 0, text: "", error: err.message }));
+    });
     return true;
   }
 });
@@ -120,12 +130,14 @@ async function startCapture(tabId, targetLang) {
   chrome.tabs.sendMessage(tabId, { type: "show-overlay", targetLang }).catch(() => {});
 
   const userId = await getUserId();
+  const { diubiAuthToken } = await chrome.storage.local.get("diubiAuthToken");
   chrome.runtime.sendMessage({
     target: "offscreen",
     type: "start-capture",
     streamId,
     targetLang,
     userId,
+    authToken: diubiAuthToken || "",
     wsUrl: BACKEND_WS_URL,
   });
 }

@@ -756,7 +756,12 @@ function openSocket(freshSession) {
   const target = encodeURIComponent(targetLangInput.value.trim() || "pl");
   const user = encodeURIComponent(getUserId());
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  const wsUrl = `${proto}://${location.host}/stream?target=${target}&user=${user}`;
+  // WebSocket can't carry a header, so the token (when one exists) rides
+  // along as a query param instead - same non-enforcing posture as the
+  // HTTP side for now (see server.js's wss.on("connection")).
+  const authToken = localStorage.getItem("diubi_auth_token");
+  const tokenParam = authToken ? `&token=${encodeURIComponent(authToken)}` : "";
+  const wsUrl = `${proto}://${location.host}/stream?target=${target}&user=${user}${tokenParam}`;
   console.log("[DIUBI native] openSocket(): connecting to", wsUrl);
   ws = new WebSocket(wsUrl);
 
@@ -1493,6 +1498,29 @@ function getUserId() {
   }
   return id;
 }
+
+// Single chokepoint for attaching the session token to every API call this
+// page makes, instead of editing each of the ~30 existing fetch() call
+// sites individually - lower risk of missing one, and Android gets this for
+// free since its WebView runs this exact same script. No server route
+// requires the token yet (see server.js's resolveSession middleware) - this
+// only means a token is SENT once one exists; enforcement is a separate,
+// later flip. Scoped to same-origin /api/ calls only, so this never
+// attaches our own session token to an unrelated request (youtube embeds,
+// the iframe API, etc.) this page also happens to fetch().
+(function installAuthFetch() {
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    const url = typeof input === "string" ? input : input?.url || "";
+    const token = localStorage.getItem("diubi_auth_token");
+    if (token && url.startsWith("/api/")) {
+      const headers = new Headers(init?.headers || (typeof input !== "string" ? input.headers : undefined));
+      headers.set("Authorization", `Bearer ${token}`);
+      init = { ...init, headers };
+    }
+    return nativeFetch(input, init);
+  };
+})();
 
 // Same /api/analytics/event endpoint and shape landing.html's track() posts
 // to - duplicated rather than shared since the two pages load independently.

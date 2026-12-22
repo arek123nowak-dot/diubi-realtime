@@ -136,14 +136,26 @@ app.use("/api", (req, res, next) => {
   next();
 });
 
-// Foundation for session-based auth, deliberately non-blocking for now -
-// see task #44/the commercial-readiness audit. Resolves req.authenticatedUserId
-// from a bearer token when one is sent, but no route reads or enforces it
-// yet: every endpoint still works exactly as before off the client-supplied
-// userId. This exists so (1) a mismatch between a sent token's real owner
-// and the userId a request claims can be logged and noticed before
-// enforcement ever flips on, and (2) the actual route migration later is a
-// behavior change in each route, not also a new middleware to write.
+// Foundation for session-based auth - see task #44/the commercial-readiness
+// audit. Two distinct things happen here, with very different risk:
+//
+// 1. SAFE AND ALWAYS ON: when a request carries a valid token, its userId
+//    silently REPLACES whatever userId the request claimed in body/query,
+//    in place, before any route handler runs. Every existing route still
+//    reads req.body.userId/req.query.userId exactly as it always has - none
+//    of their 24 call sites needed to change - but a logged-in client can
+//    no longer actually operate as anyone but itself, no matter what
+//    userId it sends. This alone closes the "guess someone else's id"
+//    attack for every authenticated request, and can never break an
+//    anonymous/legacy request, since it only ever touches a request that
+//    already carries a valid token - something no real client sent in
+//    production before this session's work.
+//
+// 2. OFF BY DEFAULT, behind ENFORCE_AUTH: actually REQUIRING a valid token
+//    (rejecting anonymous requests outright) is the real flag-gated,
+//    reversible step - not enabled until web, Android and the extension
+//    have all been confirmed sending one. Still only logs for now.
+const ENFORCE_AUTH = process.env.ENFORCE_AUTH === "1";
 app.use("/api", (req, res, next) => {
   const authHeader = req.headers.authorization || "";
   const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : null;
@@ -154,12 +166,26 @@ app.use("/api", (req, res, next) => {
       const claimedUserId = req.body?.userId || req.query?.userId;
       if (claimedUserId && claimedUserId !== session.userId) {
         console.warn(
-          `[AUTH] ${req.method} ${req.path}: token belongs to userId=${session.userId} but request claims userId=${claimedUserId}`
+          `[AUTH] ${req.method} ${req.path}: token belongs to userId=${session.userId} but request claims userId=${claimedUserId} - overriding to the token's real owner`
         );
+      }
+      if (req.body && typeof req.body === "object" && "userId" in req.body) req.body.userId = session.userId;
+      // req.query can't be mutated directly - Express 5 re-parses it fresh
+      // from req.url on every access instead of caching the object, so a
+      // mutation here would silently vanish by the time a route handler
+      // reads req.query.userId (confirmed: this was the actual bug the
+      // first version of this override shipped with). Rewriting req.url
+      // itself is what actually sticks.
+      if (req.query && "userId" in req.query) {
+        const rewritten = new URL(req.url, "http://localhost");
+        rewritten.searchParams.set("userId", session.userId);
+        req.url = rewritten.pathname + rewritten.search;
       }
     } else {
       console.warn(`[AUTH] ${req.method} ${req.path}: bearer token sent but invalid/expired`);
     }
+  } else if (ENFORCE_AUTH) {
+    console.warn(`[AUTH] ${req.method} ${req.path}: ENFORCE_AUTH is on but no token was sent (not yet rejecting)`);
   }
   next();
 });
@@ -784,8 +810,15 @@ app.post("/api/pair/connect", (req, res) => {
   }
   // Already the same id (re-entering a code on the device that generated
   // it) - nothing to merge, but not an error either.
-  const movedPhrases = targetUserId === userId ? 0 : reassignUserId(userId, targetUserId);
-  res.json({ mergedUserId: targetUserId, movedPhrases });
+  const isDifferentDevice = targetUserId !== userId;
+  const movedPhrases = isDifferentDevice ? reassignUserId(userId, targetUserId) : 0;
+  const movedContent = isDifferentDevice ? reassignContentUserId(userId, targetUserId) : 0;
+  // Pairing is this extension's only identity-proving act (no separate
+  // email/password there) - a token here is what lets it start sending
+  // Authorization headers like the web/Android client does, tied to
+  // whichever userId it just confirmed it belongs to, account or not.
+  const token = createSession(targetUserId);
+  res.json({ mergedUserId: targetUserId, movedPhrases, movedContent, token });
 });
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -1519,11 +1552,26 @@ wss.on("connection", (clientWs, req) => {
   const url = new URL(req.url, "http://localhost");
   const targetLang = url.searchParams.get("target") || DEFAULT_TARGET_LANG;
   const sourceLang = url.searchParams.get("source") || DEFAULT_SOURCE_LANG;
+  // A valid session token (if one was sent - see openSocket() in app.js)
+  // is the authoritative source of userId; the raw ?user= param is only a
+  // fallback for anonymous clients or an invalid/expired token, same
+  // non-enforcing posture as the HTTP side (resolveSession middleware) -
+  // this never refuses a connection over a bad token, just doesn't trust
+  // it for identity.
+  const wsToken = url.searchParams.get("token");
+  const wsSession = wsToken ? getSession(wsToken) : null;
+  if (wsToken && !wsSession) {
+    console.warn(`[AUTH] WS connection: bearer token sent but invalid/expired`);
+  }
   // Falls back to a shared "anonymous" bucket for any client that somehow
   // doesn't send one (e.g. a cached page from before this existed) rather
   // than refusing the connection outright - still covered by the global
   // cap either way.
-  const userId = url.searchParams.get("user") || "anonymous";
+  const claimedUserId = url.searchParams.get("user") || "anonymous";
+  if (wsSession && wsSession.userId !== claimedUserId) {
+    console.warn(`[AUTH] WS connection: token belongs to userId=${wsSession.userId} but request claims userId=${claimedUserId}`);
+  }
+  const userId = wsSession ? wsSession.userId : claimedUserId;
 
   console.log(`[client] connected (source=${sourceLang || "auto"} target=${targetLang} user=${userId})`);
 

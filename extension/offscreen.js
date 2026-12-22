@@ -16,7 +16,7 @@ chrome.runtime.onMessage.addListener((message) => {
   if (message.target !== "offscreen") return;
 
   if (message.type === "start-capture") {
-    startCapture(message.streamId, message.targetLang, message.wsUrl, message.userId);
+    startCapture(message.streamId, message.targetLang, message.wsUrl, message.userId, message.authToken);
   } else if (message.type === "stop-capture") {
     stopCapture();
   } else if (message.type === "clip-playback") {
@@ -24,7 +24,7 @@ chrome.runtime.onMessage.addListener((message) => {
   }
 });
 
-async function startCapture(streamId, targetLang, wsUrl, userId) {
+async function startCapture(streamId, targetLang, wsUrl, userId, authToken) {
   stopCapture(); // clean slate if something was already running
 
   captureStream = await navigator.mediaDevices.getUserMedia({
@@ -49,7 +49,8 @@ async function startCapture(streamId, targetLang, wsUrl, userId) {
   processorNode = audioContext.createScriptProcessor(4096, inputChannels, 1);
   const ratio = audioContext.sampleRate / TARGET_SAMPLE_RATE;
 
-  ws = new WebSocket(`${wsUrl}?target=${encodeURIComponent(targetLang)}&user=${encodeURIComponent(userId || "")}`);
+  const tokenParam = authToken ? `&token=${encodeURIComponent(authToken)}` : "";
+  ws = new WebSocket(`${wsUrl}?target=${encodeURIComponent(targetLang)}&user=${encodeURIComponent(userId || "")}${tokenParam}`);
 
   ws.onopen = () => relay({ type: "status", message: "Polaczono, uruchamiam przechwytywanie..." });
   ws.onmessage = (event) => relay(JSON.parse(event.data));
