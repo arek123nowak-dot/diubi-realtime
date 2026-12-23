@@ -615,6 +615,15 @@ app.post("/api/assistant/command", async (req, res) => {
     });
   }
 
+  // Broader question about the whole shown fragment ("o co w tym chodzi",
+  // "streszcz to") rather than one specific word - answered directly, no
+  // explainData/notebook save (there's no single phrase to save here), see
+  // the client's handleAssistantRecordingDone which already skips saving
+  // when explainData is absent.
+  if (result.intent === "general") {
+    return replyWith(result.answer, { understood: true, generalAnswer: true });
+  }
+
   const matchedLine = lines[result.lineIndex];
   const phrase = result.phrase || matchedLine.text;
   // Shape-compatible with explainPhrase()'s full output so the client's
@@ -1010,20 +1019,28 @@ async function classifyAndExplainCommand(commandText, recentTranscript, targetLa
             `staraj sie znalezc najbardziej prawdopodobna interpretacje, w tym dopasowanie fonetyczne/przyblizone ` +
             `(np. znieksztalcone "Archetas" moze byc proba powtorzenia slowa z linii materialu, znieksztalcone ` +
             `"Co oznacza X" nadal oznacza pytanie o znaczenie slowa X, nawet jesli X brzmi jak slowo z innego ` +
-            `jezyka). "understood" ma byc false TYLKO gdy naprawde nic sensownego nie da sie z tego wywnioskowac ` +
-            `(czysty szum, cisza, cos zupelnie niezwiazane z pytaniem o znaczenie).\n\n` +
-            `Twoje zadanie: ustalic, o KTORA linie i KTORE DOKLADNIE slowo/fraze W TEJ LINII chodzi uzytkownikowi ` +
-            `(chce zrozumiec jego znaczenie), przetlumaczyc TYLKO to slowo/fraze, oraz krotko wyjasnic co ono ` +
-            `znaczy w kontekscie tej linii. Odpowiedz WYLACZNIE czystym obiektem JSON z polami: "understood" (bool), ` +
-            `"lineIndex" (numer linii z listy, do ktorej odnosi sie pytanie - -1 jesli "understood" jest false), ` +
-            `"phrase" (NAJKROTSZY mozliwy fragment tekstu TEJ linii ktory odpowiada temu o co pyta uzytkownik - ` +
-            `domyslnie POJEDYNCZE SLOWO lub bardzo krotki zwrot, NIGDY cale zdanie, chyba ze uzytkownik WYRAZNIE ` +
-            `poprosil o wyjasnienie calego zdania/calej mysli, nie pojedynczego slowa - w razie watpliwosci wybierz ` +
-            `krotszy fragment, nie dluzszy; pusty string jesli "understood" jest false), ` +
-            `"translation" (NAJKROTSZE tlumaczenie WYLACZNIE pola "phrase" na jezyk ${targetLang}, nie calej linii; ` +
-            `pusty string jesli "understood" jest false), ` +
-            `"meaning" (JEDNO krotkie zdanie w jezyku ${targetLang} wyjasniajace co "phrase" znaczy w kontekscie tej ` +
-            `linii; pusty string jesli "understood" jest false).`,
+            `jezyka). Nie kazde polecenie pyta o jedno slowo/fraze - czesto to szersze pytanie o caly ten ` +
+            `fragment material: o co w nim chodzi, jaki jest jego sens, o co pyta/co odpowiada rozmowca, streszczenie, ` +
+            `kontekst, czyjas opinia na ten temat. Rozpoznaj TYP polecenia:\n` +
+            `- "phrase": pytanie o znaczenie JEDNEGO konkretnego slowa/krotkiej frazy z jednej linii.\n` +
+            `- "general": szersze pytanie o sens/temat/streszczenie/kontekst calego pokazanego fragmentu (nie jednego ` +
+            `slowa) - np. "o co w tym chodzi", "streszcz to", "co on powiedzial", "o czym oni rozmawiaja".\n` +
+            `- "none": naprawde nic sensownego nie da sie z tego wywnioskowac (czysty szum, cisza, cos zupelnie ` +
+            `niezwiazane).\n\n` +
+            `Odpowiedz WYLACZNIE czystym obiektem JSON z polami: ` +
+            `"intent" ("phrase" | "general" | "none"), ` +
+            `"lineIndex" (TYLKO dla intent="phrase": numer linii z listy, do ktorej odnosi sie pytanie; -1 w innym wypadku), ` +
+            `"phrase" (TYLKO dla intent="phrase": NAJKROTSZY mozliwy fragment tekstu TEJ linii ktory odpowiada temu o ` +
+            `co pyta uzytkownik - domyslnie POJEDYNCZE SLOWO lub bardzo krotki zwrot, NIGDY cale zdanie, chyba ze ` +
+            `uzytkownik WYRAZNIE poprosil o wyjasnienie calego zdania/calej mysli, nie pojedynczego slowa - w razie ` +
+            `watpliwosci wybierz krotszy fragment, nie dluzszy; pusty string w innym wypadku), ` +
+            `"translation" (TYLKO dla intent="phrase": NAJKROTSZE tlumaczenie WYLACZNIE pola "phrase" na jezyk ` +
+            `${targetLang}, nie calej linii; pusty string w innym wypadku), ` +
+            `"meaning" (TYLKO dla intent="phrase": JEDNO krotkie zdanie w jezyku ${targetLang} wyjasniajace co ` +
+            `"phrase" znaczy w kontekscie tej linii; pusty string w innym wypadku), ` +
+            `"answer" (TYLKO dla intent="general": bezposrednia, naturalna odpowiedz w jezyku ${targetLang} na ` +
+            `pytanie uzytkownika, oparta na WSZYSTKICH podanych liniach materialu razem (nie jednej) - kilka zdan, ` +
+            `rozmowny ton, jakby ktos po prostu odpowiadal na pytanie na glos; pusty string w innym wypadku).`,
         },
         {
           role: "user",
@@ -1041,14 +1058,18 @@ async function classifyAndExplainCommand(commandText, recentTranscript, targetLa
   const data = await response.json();
   const content = data.choices?.[0]?.message?.content || "{}";
   const parsed = JSON.parse(content);
+  const intent = parsed.intent === "phrase" || parsed.intent === "general" ? parsed.intent : "none";
   const lineIndex = Number.isInteger(parsed.lineIndex) ? parsed.lineIndex : -1;
-  const understood = Boolean(parsed.understood) && lineIndex >= 0 && lineIndex < recentTranscript.length;
+  const isPhrase = intent === "phrase" && lineIndex >= 0 && lineIndex < recentTranscript.length;
+  const isGeneral = intent === "general" && typeof parsed.answer === "string" && parsed.answer.trim();
   return {
-    understood,
-    lineIndex: understood ? lineIndex : -1,
-    phrase: understood && typeof parsed.phrase === "string" ? parsed.phrase.trim() : "",
-    translation: understood && typeof parsed.translation === "string" ? parsed.translation.trim() : "",
-    meaning: understood && typeof parsed.meaning === "string" ? parsed.meaning.trim() : "",
+    understood: isPhrase || Boolean(isGeneral),
+    intent: isPhrase ? "phrase" : isGeneral ? "general" : "none",
+    lineIndex: isPhrase ? lineIndex : -1,
+    phrase: isPhrase && typeof parsed.phrase === "string" ? parsed.phrase.trim() : "",
+    translation: isPhrase && typeof parsed.translation === "string" ? parsed.translation.trim() : "",
+    meaning: isPhrase && typeof parsed.meaning === "string" ? parsed.meaning.trim() : "",
+    answer: isGeneral ? parsed.answer.trim() : "",
   };
 }
 
