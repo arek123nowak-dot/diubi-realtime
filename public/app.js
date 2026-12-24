@@ -169,13 +169,28 @@ const SOURCE_PLACEHOLDERS = {
 /** Opens a URL in whatever external surface makes sense for this host -
  * the real native app on Android (no tab/window concept in the WebView),
  * a new browser tab elsewhere. Used by loadSource()'s "other" path. */
+// Facebook's own "Udostepnij" share text (and plenty of manual copy-paste)
+// often carries a caption around the link, not a bare URL - e.g. "Zobacz
+// ten film! https://www.facebook.com/watch/?v=123 koniecznie obejrzyj".
+// Passed straight to Android's Uri.parse() or window.open(), that whole
+// string isn't a valid destination and fails - confirmed as a real failure
+// mode, not just theoretical. Pulling out just the URL fixes it regardless
+// of platform.
+function extractUrl(text) {
+  const match = String(text || "").match(/https?:\/\/\S+/);
+  return match ? match[0] : text;
+}
+
 function openExternally(url) {
   if (window.DiubiNative && typeof window.DiubiNative.openExternalUrl === "function") {
-    window.DiubiNative.openExternalUrl(url);
-    return true;
+    // openExternalUrl now returns whether Android actually managed to open
+    // something - it used to swallow a failure (e.g. no app registered for
+    // this exact link) silently, which left the "Otworzylem material..."
+    // status message claiming success when nothing had actually opened.
+    return Boolean(window.DiubiNative.openExternalUrl(url));
   }
-  window.open(url, "_blank", "noopener");
-  return false;
+  const opened = window.open(url, "_blank", "noopener");
+  return Boolean(opened);
 }
 
 sourceBtns.forEach((btn) => {
@@ -315,16 +330,20 @@ function loadSource(resumeFetchPromise) {
   // user gesture, and window.open() shifting focus to the new tab is
   // exactly the kind of thing that can break it.
   if (selectedPlatform === "other") {
+    // Share text (Facebook's "Udostepnij" especially) often wraps the link
+    // in a caption - pulling out just the URL is what actually makes that
+    // link openable, see extractUrl().
+    const cleanUrl = extractUrl(url);
     let label = "Material";
     try {
-      label = new URL(url).hostname.replace(/^www\./, "");
+      label = new URL(cleanUrl).hostname.replace(/^www\./, "");
     } catch {
       // Not a valid absolute URL - keep the generic label, still let them open it.
     }
     playerWrap.innerHTML = "";
     playerWrap.className = "player-wrap";
     playerPlatform = "other";
-    currentContent = { contentId: url, source: "other", url, title: label, thumbnail: "" };
+    currentContent = { contentId: cleanUrl, source: "other", url: cleanUrl, title: label, thumbnail: "" };
     // Android's WebView has no multi-window/tab concept (window.open() is a
     // no-op there without native support DIUBI doesn't set up) and native
     // capture there listens to system audio output anyway, not a specific
@@ -333,12 +352,24 @@ function loadSource(resumeFetchPromise) {
     // JsBridge.openExternalUrl. On desktop/mobile web, window.open() is the
     // right call since getDisplayMedia's picker works at the tab level.
     const nativeExternalOpen = !!(window.DiubiNative && typeof window.DiubiNative.openExternalUrl === "function");
-    setStatus(
-      nativeExternalOpen
-        ? `Otworzylem material (${label}) w innej aplikacji. Odtworz go tam, wroc do DIUBI, kliknij Start i zezwol na przechwytywanie dzwieku.`
-        : `Otworzylem material (${label}) w nowej karcie. Przelacz sie tam, odtworz go, a potem wroc tutaj, kliknij Start i wybierz te karte do nasluchu.`
-    );
-    openExternally(url);
+    const opened = openExternally(cleanUrl);
+    // Reflects what actually happened, not just whether the bridge exists -
+    // a confirmed real failure mode (e.g. no app registered for this exact
+    // link) used to show the success message anyway, leaving "nothing
+    // happened" with no explanation. See openExternally()/openExternalUrl().
+    if (!opened) {
+      setStatus(
+        `Nie udalo sie otworzyc tego linku automatycznie (${label}). Skopiuj go i otworz recznie w przegladarce lub ` +
+          `aplikacji, a potem wroc tutaj, kliknij Start i zezwol na przechwytywanie dzwieku.`,
+        true
+      );
+    } else {
+      setStatus(
+        nativeExternalOpen
+          ? `Otworzylem material (${label}) w innej aplikacji. Odtworz go tam, wroc do DIUBI, kliknij Start i zezwol na przechwytywanie dzwieku.`
+          : `Otworzylem material (${label}) w nowej karcie. Przelacz sie tam, odtworz go, a potem wroc tutaj, kliknij Start i wybierz te karte do nasluchu.`
+      );
+    }
     return;
   }
 

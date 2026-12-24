@@ -306,14 +306,23 @@ class MainActivity : AppCompatActivity() {
         // (the Facebook app if installed, otherwise a browser). Capture
         // itself doesn't care which app ends up playing it - CaptureService
         // records system audio output, not a specific app's.
+        // Returns whether startActivity actually succeeded - a JS caller
+        // (see openExternally() in public/app.js) used to always show
+        // "Otworzylem material..." regardless, because this used to swallow
+        // the exception silently. A shared/pasted Facebook link with no app
+        // registered to open it (confirmed as a real failure mode, not just
+        // theoretical) threw ActivityNotFoundException here every time,
+        // which the user only ever saw as "nothing happened" despite DIUBI
+        // claiming success. @JavascriptInterface methods return their value
+        // synchronously to the JS caller, no callback needed.
         @JavascriptInterface
-        fun openExternalUrl(url: String) {
-            runOnUiThread {
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                } catch (e: Exception) {
-                    Log.w("DiubiWebView", "openExternalUrl failed for $url: ${e.message}")
-                }
+        fun openExternalUrl(url: String): Boolean {
+            return try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                true
+            } catch (e: Exception) {
+                Log.w("DiubiWebView", "openExternalUrl failed for $url: ${e.message}")
+                false
             }
         }
     }
