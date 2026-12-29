@@ -438,7 +438,10 @@ app.get("/api/training/:id/production", async (req, res) => {
   if (!phrase) return res.status(404).json({ error: "Nie znaleziono." });
 
   if (phrase.productionCheck?.blankedSentence) {
-    return res.json({ blankedSentence: phrase.productionCheck.blankedSentence });
+    return res.json({
+      blankedSentence: phrase.productionCheck.blankedSentence,
+      sentenceTranslation: phrase.productionCheck.sentenceTranslation || "",
+    });
   }
 
   try {
@@ -450,7 +453,7 @@ app.get("/api/training/:id/production", async (req, res) => {
       phrase.contextSentence
     );
     updatePhrase(userId, req.params.id, { productionCheck });
-    res.json({ blankedSentence: productionCheck.blankedSentence });
+    res.json({ blankedSentence: productionCheck.blankedSentence, sentenceTranslation: productionCheck.sentenceTranslation });
   } catch (err) {
     console.error(`[TRENING] production check failed for phrase="${phrase.phrase}": ${err.message}`);
     res.status(502).json({ error: "Nie udalo sie przygotowac pytania." });
@@ -1213,7 +1216,10 @@ async function generateProductionCheck(phrase, translation, targetLang, sourceLa
               : "") +
             `Odpowiedz WYLACZNIE czystym obiektem JSON (bez markdown) z polami: ` +
             `"blankedSentence" (to nowe zdanie z fraza zastapiona przez "_____"), ` +
-            `"acceptableAnswers" (tablica 1-3 stringow: dopuszczalne poprawne uzupelnienia luki - np. rozne odmiany/formy frazy pasujace gramatycznie do tego zdania).`,
+            `"acceptableAnswers" (tablica 1-3 stringow: dopuszczalne poprawne uzupelnienia luki - np. rozne odmiany/formy frazy pasujace gramatycznie do tego zdania), ` +
+            `"sentenceTranslation" (tlumaczenie CALEGO nowego zdania - z fraza uzupelniona, nie z luka - na jezyk ${targetLang}; ` +
+            `to jedyna podpowiedz jaka dostanie uczacy sie w tym kroku, wiec ma pozwolic mu wywnioskowac sens calego zdania, ` +
+            `ale NIE moze zdradzac wprost samej brakujacej frazy pojedynczym slowem w nawiasie czy cudzyslowie).`,
         },
         {
           role: "user",
@@ -1237,7 +1243,11 @@ async function generateProductionCheck(phrase, translation, targetLang, sourceLa
   if (!parsed.blankedSentence || acceptableAnswers.length === 0) {
     throw new Error("malformed production-check response from model");
   }
-  return { blankedSentence: parsed.blankedSentence, acceptableAnswers };
+  return {
+    blankedSentence: parsed.blankedSentence,
+    acceptableAnswers,
+    sentenceTranslation: typeof parsed.sentenceTranslation === "string" ? parsed.sentenceTranslation : "",
+  };
 }
 
 /**

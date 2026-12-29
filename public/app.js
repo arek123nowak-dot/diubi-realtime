@@ -3206,8 +3206,9 @@ async function renderProductionQuestion(card, p) {
 
   card.innerHTML = `
     <h2>🎯 Trening <span class="review-progress">${trainingIndex + 1} / ${trainingQueue.length}</span></h2>
-    <p class="review-prompt">Ostatni krok - wpisz brakujaca fraze, bez podpowiedzi:</p>
+    <p class="review-prompt">Ostatni krok - wpisz brakujaca fraze:</p>
     <p class="training-blank-sentence">${escapeHtml(data.blankedSentence)}</p>
+    ${phraseSrcTranslationHtml(data.sentenceTranslation)}
     <input class="training-type-input" type="text" placeholder="Wpisz fraze..." autocomplete="off" />
     <div class="modal-actions">
       <button class="btn-remember btn-training-submit">Sprawdz</button>
