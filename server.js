@@ -667,10 +667,17 @@ app.get("/api/training/progress", (req, res) => {
     return res.status(400).json({ error: "Brak userId." });
   }
   const all = listPhrases(userId);
-  const ready = all.filter((p) => p.exerciseStatus === "ready" && p.exercise).map(withSrs);
+  // Every saved phrase carries SRS state (see withSrs/ensureSrs) and is
+  // reviewable through Powtorka regardless of whether it ever got a
+  // Trening fill-in-the-blank exercise generated - these stats used to be
+  // scoped to only the exerciseStatus==="ready" subset, so a whole Powtorka
+  // session (which reviews every saved phrase) never moved these numbers
+  // at all. Trening's own queue (GET /api/training) stays scoped to
+  // exercise-ready phrases below - that's a real, intentional difference,
+  // not this same bug - only this progress summary needed the wider set.
+  const withSrsData = all.map(withSrs);
   // Pronunciation practice isn't gated on exerciseStatus like Trening is -
-  // it works on any saved phrase - so this is measured over the full set,
-  // not just the Trening-ready subset above.
+  // it works on any saved phrase - so this is measured over the full set too.
   const pronunciationAttempted = all.filter((p) => p.pronunciationStats?.attempts > 0);
   const pronunciationAvgBest = pronunciationAttempted.length
     ? Math.round(
@@ -686,11 +693,11 @@ app.get("/api/training/progress", (req, res) => {
   // new, additive, and doesn't replace anything.
   res.json({
     today: getTodayStats(userId),
-    mastered: ready.filter((p) => p.srs.status === "mastered" && p.srs.nextReviewAt > now).length,
-    needsReview: ready.filter((p) => p.srs.status !== "new" && p.srs.nextReviewAt <= now).length,
-    fresh: ready.filter((p) => p.srs.status === "new").length,
-    total: ready.length,
-    scheduled: ready.filter((p) => p.srs.status === "learning" && p.srs.nextReviewAt > now).length,
+    mastered: withSrsData.filter((p) => p.srs.status === "mastered" && p.srs.nextReviewAt > now).length,
+    needsReview: withSrsData.filter((p) => p.srs.status !== "new" && p.srs.nextReviewAt <= now).length,
+    fresh: withSrsData.filter((p) => p.srs.status === "new").length,
+    total: withSrsData.length,
+    scheduled: withSrsData.filter((p) => p.srs.status === "learning" && p.srs.nextReviewAt > now).length,
     pronunciationAvgBest,
     pronunciationPracticed: pronunciationAttempted.length,
   });
