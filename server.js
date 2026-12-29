@@ -437,10 +437,17 @@ app.get("/api/training/:id/production", async (req, res) => {
   const phrase = listPhrases(userId).find((p) => p.id === req.params.id);
   if (!phrase) return res.status(404).json({ error: "Nie znaleziono." });
 
-  if (phrase.productionCheck?.blankedSentence) {
+  // Also requires sentenceTranslation to already be cached, not just
+  // blankedSentence - a phrase whose production check was generated before
+  // that field existed would otherwise keep serving the old no-hint
+  // version forever (confirmed as a real complaint, not hypothetical: the
+  // same "old saved data doesn't get a later prompt fix" pattern as the
+  // earlier translation-scoping bug). Falling through regenerates it once,
+  // self-healing on the next request for that phrase.
+  if (phrase.productionCheck?.blankedSentence && phrase.productionCheck?.sentenceTranslation) {
     return res.json({
       blankedSentence: phrase.productionCheck.blankedSentence,
-      sentenceTranslation: phrase.productionCheck.sentenceTranslation || "",
+      sentenceTranslation: phrase.productionCheck.sentenceTranslation,
     });
   }
 
