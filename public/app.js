@@ -2345,12 +2345,10 @@ async function initReturnCard() {
     </div>
     <div class="rc-actions">
       <button class="rc-continue">▶ Kontynuuj</button>
-      <button class="rc-review">🔁 Sprawdz, co pamietasz</button>
     </div>
   `;
   returnCard.classList.add("visible");
   returnCard.querySelector(".rc-continue").addEventListener("click", () => continueContent(item));
-  returnCard.querySelector(".rc-review").addEventListener("click", () => openReview({ contentId: item.contentId }));
 }
 
 initReturnCard();
