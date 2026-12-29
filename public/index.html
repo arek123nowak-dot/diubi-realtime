@@ -61,6 +61,25 @@
   }
   h1 .logo { width: 34px; height: 34px; border-radius: 8px; transition: width 0.2s ease, height 0.2s ease; }
   body.compact h1 .logo { width: 26px; height: 26px; }
+  .top-bar { position: relative; }
+  .top-bar h1 { padding: 0 44px; }
+  .account-nav-btn {
+    position: absolute;
+    top: 50%;
+    right: 4px;
+    transform: translateY(-50%);
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--text);
+    font-size: 1.05rem;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
   .subtitle { color: var(--muted); margin: 0 0 16px; font-size: 0.9rem; transition: all 0.2s ease; }
   /* Added once a source is loaded, to reclaim vertical space the intro
      text and full source picker no longer need to occupy. */
@@ -1008,7 +1027,10 @@
 </style>
 </head>
 <body>
-  <h1><img class="logo" src="logo.png" alt="DIUBI" />DIUBI — Understand The World</h1>
+  <div class="top-bar">
+    <h1><img class="logo" src="logo.png" alt="DIUBI" />DIUBI — Understand The World</h1>
+    <button id="accountNavBtn" class="account-nav-btn" title="Konto i rozszerzenie">👤</button>
+  </div>
 
   <section class="tab-panel active" id="tabHome" data-tab="home">
     <p class="home-greeting">Czesc! Co dzis zrozumiemy?</p>

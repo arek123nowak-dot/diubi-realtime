@@ -12,6 +12,7 @@ const sourceUrlInput = document.getElementById("sourceUrlInput");
 const loadSourceBtn = document.getElementById("loadSourceBtn");
 const playerWrap = document.getElementById("playerWrap");
 const notebookBtn = document.getElementById("notebookBtn");
+const accountNavBtn = document.getElementById("accountNavBtn");
 const powtorkaBtn = document.getElementById("powtorkaBtn");
 const treningBtn = document.getElementById("treningBtn");
 const trainingBanner = document.getElementById("trainingBanner");
@@ -1972,12 +1973,9 @@ function renderNotebook(card, phrases) {
     card.innerHTML = `
       <h2>📖 Moj pamietnik</h2>
       <p class="notebook-empty">Jeszcze nic tu nie masz. Zaznacz slowo lub fraze w transkrypcji i kliknij ⭐ Zapamietaj.</p>
-      <div class="modal-actions"><button class="btn-secondary btn-pair-device">🔗 Polacz z rozszerzeniem</button><button class="btn-secondary btn-account">👤 Konto</button></div>
       <div class="modal-actions"><button class="btn-close">Zamknij</button></div>
     `;
     card.querySelector(".btn-close").addEventListener("click", () => card.closest(".modal-overlay").remove());
-    card.querySelector(".btn-pair-device").addEventListener("click", openPairingModal);
-    card.querySelector(".btn-account").addEventListener("click", openAccountModal);
     return;
   }
 
@@ -1997,12 +1995,9 @@ function renderNotebook(card, phrases) {
   card.innerHTML = `
     <h2>📖 Moj pamietnik</h2>
     <div class="notebook-list">${itemsHtml}</div>
-    <div class="modal-actions"><button class="btn-secondary btn-pair-device">🔗 Polacz z rozszerzeniem</button><button class="btn-secondary btn-account">👤 Konto</button></div>
     <div class="modal-actions"><button class="btn-close">Zamknij</button></div>
   `;
   card.querySelector(".btn-close").addEventListener("click", () => card.closest(".modal-overlay").remove());
-  card.querySelector(".btn-pair-device").addEventListener("click", openPairingModal);
-  card.querySelector(".btn-account").addEventListener("click", openAccountModal);
   card.querySelectorAll(".np-delete").forEach((btn) => {
     btn.addEventListener("click", async (e) => {
       e.stopPropagation();
@@ -2025,6 +2020,31 @@ function renderNotebook(card, phrases) {
     });
   });
 }
+
+// Entry point for Konto/parowanie - reachable from the header icon, not
+// buried inside Moj pamietnik (confirmed confusing in testing: neither
+// belongs under a notebook-specific feature). Reuses openAccountModal()/
+// openPairingModal() unchanged below - this is just a dedicated place to
+// reach them from, not a rewrite of either.
+function openAccountSettingsMenu() {
+  const overlay = openModal(`
+    <h2>⚙️ Konto i urzadzenia</h2>
+    <div class="modal-actions"><button class="btn-secondary btn-open-account">👤 Konto</button></div>
+    <div class="modal-actions"><button class="btn-secondary btn-open-pairing">🔗 Polacz z rozszerzeniem</button></div>
+    <div class="modal-actions"><button class="btn-close">Zamknij</button></div>
+  `);
+  const card = overlay.querySelector(".modal-card");
+  card.querySelector(".btn-close").addEventListener("click", () => overlay.remove());
+  card.querySelector(".btn-open-account").addEventListener("click", () => {
+    overlay.remove();
+    openAccountModal();
+  });
+  card.querySelector(".btn-open-pairing").addEventListener("click", () => {
+    overlay.remove();
+    openPairingModal();
+  });
+}
+accountNavBtn?.addEventListener("click", openAccountSettingsMenu);
 
 // Shows a short-lived pairing code tied to this device's userId, for the
 // browser extension to enter (see server.js POST /api/pair/*) - the
