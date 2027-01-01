@@ -2254,6 +2254,17 @@ async function openMojaNauka() {
   renderMojaNauka(card, items);
 }
 
+/** "Rozpoczety" instead of "0 zapisanych zwrotow" - the latter reads as a
+ * failed/wasted session rather than an invitation to come back to
+ * something you only started. Shared by Moj swiat's card list and the
+ * home-tab return-card, which otherwise showed the same count two
+ * different ways. */
+function contentStatusText(savedPhrasesCount) {
+  return savedPhrasesCount === 0
+    ? "Rozpoczety"
+    : `${savedPhrasesCount} zapisanych ${savedPhrasesCount === 1 ? "zwrotu" : "zwrotow"}`;
+}
+
 function renderMojaNauka(card, items) {
   if (items.length === 0) {
     card.innerHTML = `
@@ -2273,7 +2284,7 @@ function renderMojaNauka(card, items) {
         ${it.thumbnail ? `<img class="ci-thumb" src="${escapeHtml(it.thumbnail)}" alt="" />` : `<div class="ci-thumb"></div>`}
         <div class="ci-info">
           <div class="ci-title">${escapeHtml(it.title || (it.source === "youtube" ? "YouTube" : "Material"))}</div>
-          <div class="ci-meta">Ostatnio: ${formatRelativeDate(it.lastOpenedAt)} · ${it.savedPhrasesCount} zapisanych ${it.savedPhrasesCount === 1 ? "zwrotu" : "zwrotow"}</div>
+          <div class="ci-meta">Ostatnio: ${formatRelativeDate(it.lastOpenedAt)} · ${contentStatusText(it.savedPhrasesCount)}</div>
         </div>
         <button class="ci-continue">▶ Kontynuuj</button>
       </div>`
@@ -2364,7 +2375,7 @@ async function initReturnCard() {
     <div class="rc-info">
       <div class="rc-label">Wroc do nauki</div>
       <div class="rc-title">${escapeHtml(item.title || (item.source === "youtube" ? "YouTube" : "Material"))}</div>
-      <div class="rc-meta">Ostatnio: ${formatRelativeDate(item.lastOpenedAt)} · ${item.savedPhrasesCount} zapisanych ${item.savedPhrasesCount === 1 ? "zwrotu" : "zwrotow"}</div>
+      <div class="rc-meta">Ostatnio: ${formatRelativeDate(item.lastOpenedAt)} · ${contentStatusText(item.savedPhrasesCount)}</div>
     </div>
     <div class="rc-actions">
       <button class="rc-continue">▶ Kontynuuj</button>
