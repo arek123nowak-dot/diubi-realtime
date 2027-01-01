@@ -230,7 +230,21 @@ app.get("/api/phrases", (req, res) => {
   if (!userId || typeof userId !== "string") {
     return res.status(400).json({ error: "Brak userId." });
   }
-  res.json(listPhrases(userId).map(withSrs));
+  // A saved phrase only stores contentId, not the material's title/
+  // thumbnail (those live on the content record - see POST /api/phrases'
+  // upsertContent call) - join them in here so Pamietnik can show which
+  // material a phrase came from instead of just a generic sourceLabel.
+  const contentById = new Map(listContent(userId).map((c) => [c.contentId, c]));
+  res.json(
+    listPhrases(userId).map((p) => {
+      const content = p.contentId ? contentById.get(p.contentId) : null;
+      return {
+        ...withSrs(p),
+        contentTitle: content?.title || "",
+        contentThumbnail: content?.thumbnail || "",
+      };
+    })
+  );
 });
 
 app.post("/api/phrases", (req, res) => {
