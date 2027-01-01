@@ -1972,6 +1972,17 @@ function escapeHtml(str) {
 // library, not the word notebook; see the swap note by mojaNaukaBtn below.
 notebookBtn?.addEventListener("click", openMojaNauka);
 
+/** Audit finding: a saved phrase gave no sign of where it stood in learning
+ * it - same plain card whether brand new or long mastered. srs.status
+ * (srs.js) already tracks exactly this ("new"/"learning"/"mastered"), just
+ * wasn't shown anywhere. "new" renders nothing - every phrase starts there,
+ * so a badge on every single card would be noise, not signal. */
+function learningStatusBadge(status) {
+  if (status === "mastered") return '<span class="np-status np-status-mastered">Opanowana</span>';
+  if (status === "learning") return '<span class="np-status np-status-learning">W nauce</span>';
+  return "";
+}
+
 async function openNotebook() {
   const overlay = openModal(`<h2>📖 Moj pamietnik</h2><p class="loading">Wczytuje...</p>`);
   const card = overlay.querySelector(".modal-card");
@@ -2006,7 +2017,7 @@ function renderNotebook(card, phrases) {
       (p) => `
       <div class="notebook-item" data-id="${p.id}" tabindex="0">
         <button class="np-delete" title="Usun">✕</button>
-        <div class="np-phrase">${escapeHtml(p.phrase)} ${p.lowConfidence ? '<span class="np-warning" title="Transkrypcja tego fragmentu moze byc niedokladna">⚠️</span>' : ""}</div>
+        <div class="np-phrase">${escapeHtml(p.phrase)} ${p.lowConfidence ? '<span class="np-warning" title="Transkrypcja tego fragmentu moze byc niedokladna">⚠️</span>' : ""} ${learningStatusBadge(p.srs?.status)}</div>
         <div class="np-translation">${escapeHtml(p.translation)}</div>
         ${p.contextSentence ? `<div class="np-context">"${escapeHtml(p.contextSentence)}"</div>` : ""}
         ${p.contentTitle ? `<div class="np-source" title="${escapeHtml(p.contentTitle)}">📺 ${escapeHtml(p.contentTitle)}</div>` : ""}
