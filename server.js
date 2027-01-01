@@ -21,7 +21,7 @@ const { getPreferences, savePreferences } = require("./preferences");
 const { logEvent } = require("./analytics");
 const { ensureSrs, applySrsRating, isDueOrNew } = require("./srs");
 const { createPairingCode, consumePairingCode } = require("./pairing");
-const { createAccount, verifyLogin, findAccountByUserId, createSession, getSession, deleteSession } = require("./accounts");
+const { createAccount, verifyLogin, findAccountByUserId, createSession, getSession, deleteSession, getPlan } = require("./accounts");
 const rateLimit = require("express-rate-limit");
 const { getYouTubeCaptions } = require("./youtubeCaptions");
 const { searchYouTube, isConfigured: youtubeSearchConfigured } = require("./youtubeSearch");
@@ -80,8 +80,20 @@ function envNumber(name, fallback) {
   const parsed = Number(process.env[name]);
   return Number.isFinite(parsed) ? parsed : fallback;
 }
+// MAX_USER_MINUTES_PER_DAY is now specifically the "free" plan's daily cap -
+// the env var name stayed the same so an already-deployed .env keeps working
+// unchanged; it just means "free" now that there's a second tier. No Stripe
+// integration yet (blocked on Arek getting an account - see task #36/#37),
+// so "pro" today only exists via scripts/set-plan.js run by hand; the limit
+// check below is what will make a real subscription mean something the
+// moment billing exists, without touching this file again.
 const MAX_USER_MINUTES_PER_DAY = envNumber("MAX_USER_MINUTES_PER_DAY", 30);
+const PRO_USER_MINUTES_PER_DAY = envNumber("PRO_USER_MINUTES_PER_DAY", 300);
 const MAX_GLOBAL_MINUTES_PER_DAY = envNumber("MAX_GLOBAL_MINUTES_PER_DAY", 300);
+
+function dailyLimitForUser(userId) {
+  return getPlan(userId) === "pro" ? PRO_USER_MINUTES_PER_DAY : MAX_USER_MINUTES_PER_DAY;
+}
 
 // TEMPORARY, for the [USAGE] cost measurement only — public pricing as of
 // this writing (not re-verified against the official OpenAI cennik from
@@ -1644,10 +1656,12 @@ wss.on("connection", (clientWs, req) => {
   // already-exhausted limit costs nothing instead of spending a few more
   // seconds of audio while the session spins up.
   const { userMinutes, globalMinutes } = getUsageMinutes(userId);
-  if (userMinutes >= MAX_USER_MINUTES_PER_DAY) {
+  const userDailyLimit = dailyLimitForUser(userId);
+  if (userMinutes >= userDailyLimit) {
     sendJson(clientWs, {
       type: "error",
-      message: `Osiagnieto dzienny limit nasluchu (${MAX_USER_MINUTES_PER_DAY} min). Wroc jutro.`,
+      code: "daily_limit_reached",
+      message: `Osiagnieto dzienny limit nasluchu (${userDailyLimit} min). Wroc jutro - plan Pro z wyzszym limitem pojawi sie wkrotce.`,
     });
     clientWs.close();
     return;
@@ -1988,10 +2002,12 @@ class TranscriptionSession {
         const deltaMs = now - this.lastUsageFlushAt;
         this.lastUsageFlushAt = now;
         const { userMinutes, globalMinutes } = addUsageMs(this.userId, deltaMs);
-        if (userMinutes >= MAX_USER_MINUTES_PER_DAY) {
+        const userDailyLimit = dailyLimitForUser(this.userId);
+        if (userMinutes >= userDailyLimit) {
           sendJson(this.clientWs, {
             type: "error",
-            message: `Osiagnieto dzienny limit nasluchu (${MAX_USER_MINUTES_PER_DAY} min). Wroc jutro.`,
+            code: "daily_limit_reached",
+            message: `Osiagnieto dzienny limit nasluchu (${userDailyLimit} min). Wroc jutro - plan Pro z wyzszym limitem pojawi sie wkrotce.`,
           });
           this.stop();
           this.clientWs.close();

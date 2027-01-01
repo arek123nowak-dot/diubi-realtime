@@ -51,7 +51,10 @@ function createAccount(email, password, userId) {
   if (accounts[key]) return { error: "email_taken" };
   if (Object.values(accounts).some((a) => a.userId === userId)) return { error: "already_has_account" };
   const salt = crypto.randomBytes(16).toString("hex");
-  const account = { email: key, userId, salt, passwordHash: hashPassword(password, salt), createdAt: Date.now() };
+  // "free" until something actually sets it to "pro" - see setPlan, called
+  // today only by scripts/set-plan.js (manual, while there's no Stripe
+  // integration yet to call it from a webhook instead).
+  const account = { email: key, userId, salt, passwordHash: hashPassword(password, salt), plan: "free", createdAt: Date.now() };
   accounts[key] = account;
   writeJson(ACCOUNTS_FILE, accounts);
   return { account };
@@ -74,6 +77,27 @@ function verifyLogin(email, password) {
 function findAccountByUserId(userId) {
   const accounts = readJson(ACCOUNTS_FILE, "{}");
   return Object.values(accounts).find((a) => a.userId === userId) || null;
+}
+
+// No account at all (anonymous, never signed up) is "free" by definition -
+// there's nothing to upgrade without a durable identity to attach a plan to,
+// so an anonymous user can never be "pro".
+function getPlan(userId) {
+  return findAccountByUserId(userId)?.plan || "free";
+}
+
+/** Sets an account's plan - the only thing today that can move someone off
+ * "free" (see scripts/set-plan.js), until a real Stripe webhook exists to
+ * call this instead. Looks the account up by userId, not email, since
+ * that's what every caller already has on hand. */
+function setPlan(userId, plan) {
+  if (plan !== "free" && plan !== "pro") throw new Error(`Nieznany plan: ${plan}`);
+  const accounts = readJson(ACCOUNTS_FILE, "{}");
+  const key = Object.keys(accounts).find((k) => accounts[k].userId === userId);
+  if (!key) return false;
+  accounts[key].plan = plan;
+  writeJson(ACCOUNTS_FILE, accounts);
+  return true;
 }
 
 function createSession(userId) {
@@ -111,4 +135,27 @@ function getSession(token) {
   return session;
 }
 
-module.exports = { createAccount, verifyLogin, findAccountByUserId, createSession, getSession, deleteSession };
+/** Same as setPlan, but looked up by email - what scripts/set-plan.js has on
+ * hand, since that's run by a human who knows the user's email, not their
+ * internal anonymous userId. Returns "not_found", "bad_plan", or true. */
+function setPlanByEmail(email, plan) {
+  if (plan !== "free" && plan !== "pro") return "bad_plan";
+  const key = normalizeEmail(email);
+  const accounts = readJson(ACCOUNTS_FILE, "{}");
+  if (!accounts[key]) return "not_found";
+  accounts[key].plan = plan;
+  writeJson(ACCOUNTS_FILE, accounts);
+  return true;
+}
+
+module.exports = {
+  createAccount,
+  verifyLogin,
+  findAccountByUserId,
+  createSession,
+  getSession,
+  deleteSession,
+  getPlan,
+  setPlan,
+  setPlanByEmail,
+};
