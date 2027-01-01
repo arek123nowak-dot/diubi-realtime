@@ -181,12 +181,7 @@ class MainActivity : AppCompatActivity() {
             requestRecordAudioPermission.launch(android.Manifest.permission.RECORD_AUDIO)
         }
 
-        val savedUrl = ServerConfig.getUrl(this)
-        if (savedUrl != null) {
-            webView.loadUrl(appUrl(savedUrl))
-        } else {
-            showServerUrlDialog()
-        }
+        webView.loadUrl(appUrl(ServerConfig.getUrl(this)))
 
         handleIncomingIntent(intent)
     }
@@ -225,7 +220,7 @@ class MainActivity : AppCompatActivity() {
         errorDialogShowing = true
         val input = EditText(this)
         input.hint = "np. http://192.168.1.23:3000"
-        input.setText(ServerConfig.getUrl(this) ?: "")
+        input.setText(ServerConfig.getUrl(this))
         AlertDialog.Builder(this)
             .setTitle(if (error) "Nie udalo sie polaczyc z serwerem" else "Adres serwera DIUBI")
             .setMessage(
