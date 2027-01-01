@@ -2020,7 +2020,14 @@ function renderNotebook(card, phrases) {
         <div class="np-phrase">${escapeHtml(p.phrase)} ${p.lowConfidence ? '<span class="np-warning" title="Transkrypcja tego fragmentu moze byc niedokladna">⚠️</span>' : ""} ${learningStatusBadge(p.srs?.status)}</div>
         <div class="np-translation">${escapeHtml(p.translation)}</div>
         ${p.contextSentence ? `<div class="np-context">"${escapeHtml(p.contextSentence)}"</div>` : ""}
-        ${p.contentTitle ? `<div class="np-source" title="${escapeHtml(p.contentTitle)}">📺 ${escapeHtml(p.contentTitle)}</div>` : ""}
+        ${
+          p.contentTitle
+            ? `<div class="np-source" title="${escapeHtml(p.contentTitle)}">
+                ${p.contentThumbnail ? `<img class="np-source-thumb" src="${escapeHtml(p.contentThumbnail)}" alt="" />` : "📺"}
+                <span class="np-source-title">${escapeHtml(p.contentTitle)}</span>
+              </div>`
+            : ""
+        }
         <div class="np-meta">${[p.hasClip ? "🎧" : null, !p.contentTitle ? p.sourceLabel : null, formatDate(p.capturedAt)].filter(Boolean).join(" · ")}</div>
       </div>`
     )
