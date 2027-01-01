@@ -2026,6 +2026,8 @@ function renderNotebook(card, phrases) {
       e.stopPropagation();
       const item = btn.closest(".notebook-item");
       const id = item.dataset.id;
+      const phrase = phrases.find((p) => p.id === id);
+      if (!confirm(`Usunac "${phrase?.phrase || "te fraze"}" z pamietnika?`)) return;
       btn.disabled = true;
       try {
         const res = await fetch(`/api/phrases/${id}?userId=${encodeURIComponent(getUserId())}`, { method: "DELETE" });
@@ -2309,6 +2311,8 @@ function renderMojaNauka(card, items) {
       e.stopPropagation();
       const el = btn.closest(".content-item");
       const item = items[Number(el.dataset.index)];
+      const itemLabel = item.title || (item.source === "youtube" ? "ten material z YouTube" : "ten material");
+      if (!confirm(`Usunac "${itemLabel}" z Moj swiat? Zapisane frazy z niego zostana, usuwasz tylko wpis historii.`)) return;
       btn.disabled = true;
       try {
         const res = await fetch(`/api/content/${encodeURIComponent(item.contentId)}?userId=${encodeURIComponent(getUserId())}`, {
