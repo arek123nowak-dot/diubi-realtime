@@ -14,6 +14,23 @@ const path = require("path");
 const DATA_DIR = path.join(__dirname, "data");
 const CONTENT_FILE = path.join(DATA_DIR, "content.json");
 
+function extractYouTubeVideoId(value) {
+  if (!value) return null;
+  if (/^[a-zA-Z0-9_-]{11}$/.test(value)) return value;
+  const match = value.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+  return match ? match[1] : null;
+}
+
+// YouTube thumbnails are deterministic from the video ID, so they're always
+// derivable server-side - a client-supplied thumbnail that never arrived
+// (e.g. a phrase saved before the player reported its metadata) no longer
+// has to mean a permanently blank thumbnail in Moj swiat.
+function deriveYouTubeThumbnail(source, contentId, url) {
+  if (source !== "youtube") return "";
+  const videoId = extractYouTubeVideoId(contentId) || extractYouTubeVideoId(url);
+  return videoId ? `https://img.youtube.com/vi/${videoId}/mqdefault.jpg` : "";
+}
+
 function ensureStore() {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
   if (!fs.existsSync(CONTENT_FILE)) fs.writeFileSync(CONTENT_FILE, "{}");
@@ -35,7 +52,14 @@ function listContent(userId) {
   // fetched separately (getContentTranscript) only when actually resuming.
   return Object.values(all[userId] || {})
     .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)
-    .map(({ transcript, ...rest }) => rest);
+    .map(({ transcript, ...rest }) => ({
+      // Self-heals records saved before deriveYouTubeThumbnail existed -
+      // otherwise a record's blank thumbnail only gets backfilled the next
+      // time a phrase is saved (or a transcript flushed) for it, which may
+      // never happen again for something already fully learned from.
+      ...rest,
+      thumbnail: rest.thumbnail || deriveYouTubeThumbnail(rest.source, rest.contentId, rest.url),
+    }));
 }
 
 // A long video's worth of lines, generous but bounded - keeps one very long
@@ -52,12 +76,14 @@ function ensureContent(userId, { contentId, source, url, title, thumbnail }) {
   const all = readAll();
   if (!all[userId]) all[userId] = {};
   const existing = all[userId][contentId];
+  const resolvedSource = source || existing?.source || "";
+  const resolvedUrl = url || existing?.url || "";
   all[userId][contentId] = {
     contentId,
-    source: source || existing?.source || "",
-    url: url || existing?.url || "",
+    source: resolvedSource,
+    url: resolvedUrl,
     title: title || existing?.title || "",
-    thumbnail: thumbnail || existing?.thumbnail || "",
+    thumbnail: thumbnail || existing?.thumbnail || deriveYouTubeThumbnail(resolvedSource, contentId, resolvedUrl),
     lastOpenedAt: Date.now(),
     savedPhrasesCount: existing?.savedPhrasesCount || 0,
     transcript: existing?.transcript || [],
@@ -97,12 +123,14 @@ function upsertContent(userId, { contentId, source, url, title, thumbnail }) {
   const all = readAll();
   if (!all[userId]) all[userId] = {};
   const existing = all[userId][contentId];
+  const resolvedSource = source || existing?.source || "";
+  const resolvedUrl = url || existing?.url || "";
   all[userId][contentId] = {
     contentId,
-    source: source || existing?.source || "",
-    url: url || existing?.url || "",
+    source: resolvedSource,
+    url: resolvedUrl,
     title: title || existing?.title || "",
-    thumbnail: thumbnail || existing?.thumbnail || "",
+    thumbnail: thumbnail || existing?.thumbnail || deriveYouTubeThumbnail(resolvedSource, contentId, resolvedUrl),
     lastOpenedAt: Date.now(),
     savedPhrasesCount: (existing?.savedPhrasesCount || 0) + 1,
     transcript: existing?.transcript || [],

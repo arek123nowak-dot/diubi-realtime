@@ -797,9 +797,15 @@
   .content-item .ci-title {
     font-weight: 700;
     font-size: 0.95rem;
+    /* Was a single nowrap+ellipsis line, which on a narrow phone (see the
+       520px override below) cut real titles down to 3-4 readable characters
+       - enough to recognize a material was meant to be legible, not to
+       actually identify which one. Wrapping to up to 2 lines instead gives
+       a real title room to stay readable. */
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .content-item .ci-meta { color: var(--muted); font-size: 0.78rem; margin-top: 4px; }
   .content-item .ci-continue {
@@ -820,7 +826,9 @@
      work with. */
   @media (max-width: 520px) {
     .content-item { flex-wrap: wrap; }
-    .content-item .ci-info { flex-basis: 140px; }
+    /* No flex-basis pin here anymore - .ci-continue already wraps onto its
+       own full-width row below, so .ci-info can take the whole remaining
+       width next to the thumbnail instead of being squeezed to 140px. */
     .content-item .ci-continue { flex: 1 1 100%; margin-top: 4px; }
   }
 

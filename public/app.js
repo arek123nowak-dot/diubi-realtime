@@ -395,6 +395,7 @@ function loadSource(resumeFetchPromise) {
     };
     // Fire-and-forget: loading the YouTube API script is async, and must not
     // be awaited here — same reasoning as the captions check below.
+    fetchYouTubeTitle(videoId);
     setupYouTubePlayer(videoId, url);
     // Also fire-and-forget: whether this video has official captions decides
     // which path we end up on, but that check takes a moment (a network
@@ -480,6 +481,27 @@ function resetToStart() {
 function extractYouTubeId(url) {
   const match = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
   return match ? match[1] : null;
+}
+
+/** Fetches the real video title via YouTube's public oEmbed endpoint - a
+ * single lightweight request, available far sooner than setupYouTubePlayer's
+ * onReady (which needs the whole iframe API loaded and initialized first).
+ * Closes a real race: saving a phrase (or just idly leaving) soon after
+ * loading a video used to leave its Moj swiat entry with no title at all,
+ * since nothing else sets currentContent.title before onReady fires. */
+async function fetchYouTubeTitle(videoId) {
+  try {
+    const res = await fetch(
+      `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`)}&format=json`
+    );
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data?.title && currentContent?.contentId === videoId && !currentContent.title) {
+      currentContent.title = data.title;
+    }
+  } catch {
+    // Best-effort - onReady's ytPlayer.getVideoData() fallback still covers this.
+  }
 }
 
 function loadYouTubeApi() {
