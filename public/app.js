@@ -2522,7 +2522,26 @@ async function renderProgressTab() {
           : ""
       }
     </div>
+    ${progressReviewCtaHtml(progress)}
   `;
+  document.getElementById("progressReviewCta")?.addEventListener("click", () => openReview());
+}
+
+/** Audit finding: Postepy showed accurate numbers (after the earlier
+ * counting-bug fix) but nothing telling the user what to actually do with
+ * them - a purely passive readout. Surfaces the one action the numbers
+ * already imply: something is due, or there's something new to start
+ * learning. Needs-review takes priority - it's time-sensitive (the whole
+ * point of spaced repetition is reviewing close to the scheduled moment),
+ * unseen-but-ready phrases aren't going anywhere. */
+function progressReviewCtaHtml(progress) {
+  if (progress.needsReview > 0) {
+    return `<button class="btn-progress-cta" id="progressReviewCta">🔁 Zacznij Powtorke (${progress.needsReview})</button>`;
+  }
+  if (progress.fresh > 0) {
+    return `<button class="btn-progress-cta" id="progressReviewCta">🔁 Poznaj nowe frazy (${progress.fresh})</button>`;
+  }
+  return "";
 }
 
 // ---------------------------------------------------------------------------
