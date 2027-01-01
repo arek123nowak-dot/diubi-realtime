@@ -2253,6 +2253,22 @@ async function openMojaNauka() {
   const overlay = openModal(`<h2>🌍 Mój świat</h2><p class="loading">Wczytuje...</p>`);
   const card = overlay.querySelector(".modal-card");
 
+  // Audit finding: the bottom nav kept highlighting "Dla Ciebie" while this
+  // modal sat on top of it, looking like a navigation bug rather than the
+  // deliberate "modal over whatever tab was active" design it actually is
+  // (notebookBtn has no data-tab, so switchTab()'s active-toggle never
+  // touches it - see navBtns above). Not a real tab, so not wired through
+  // switchTab, but still worth a visual cue that it's the thing open right
+  // now. Patching remove() (not a 'click' listener) catches every way this
+  // overlay can close - the close button, Kontynuuj, and openModal's own
+  // backdrop-click handler all ultimately call overlay.remove().
+  notebookBtn.classList.add("active");
+  const originalRemove = overlay.remove.bind(overlay);
+  overlay.remove = () => {
+    notebookBtn.classList.remove("active");
+    originalRemove();
+  };
+
   let items;
   try {
     const res = await fetch(`/api/content?userId=${encodeURIComponent(getUserId())}`);
