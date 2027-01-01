@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Regulamin — DIUBI</title>
+<meta name="robots" content="noindex" />
+<link rel="icon" type="image/png" href="favicon.png" />
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --border: #2a2f3a; --text: #e8eaed;
+    --muted: #8a92a3; --accent: #4d6bff; --warn: #f5a623;
+    --font-display: "Poppins", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.65;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 32px 20px 80px; }
+  a { color: var(--accent); }
+  h1, h2 { font-family: var(--font-display); }
+  h1 { font-size: 1.6rem; margin: 20px 0 6px; }
+  h2 { font-size: 1.1rem; margin: 32px 0 10px; border-top: 1px solid var(--border); padding-top: 24px; }
+  h2:first-of-type { border-top: none; padding-top: 0; }
+  p, li { color: var(--text); font-size: 0.95rem; }
+  .muted { color: var(--muted); font-size: 0.85rem; }
+  .back { display: inline-block; margin-bottom: 16px; }
+  .draft-banner {
+    background: #3a2a10; border: 1px solid var(--warn); color: #ffd98a;
+    border-radius: 10px; padding: 14px 16px; font-size: 0.88rem; margin: 16px 0 28px;
+  }
+  .ph {
+    background: #3a2a10; color: #ffd98a; border-radius: 4px; padding: 1px 6px;
+    font-size: 0.88em; white-space: nowrap;
+  }
+  ol, ul { padding-left: 22px; }
+  li { margin-bottom: 6px; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <a class="back" href="/">← Strona główna</a>
+    <h1>Regulamin korzystania z DIUBI</h1>
+    <p class="muted">Wersja robocza — <span id="lastUpdated"></span></p>
+
+    <div class="draft-banner">
+      ⚠️ To jest projekt roboczy regulaminu, przygotowany do dopracowania przed publikacją.
+      Przed udostępnieniem użytkownikom wymaga: (1) uzupełnienia danych podmiotu prowadzącego
+      usługę (oznaczonych <span class="ph">tak</span>) po zakończeniu rejestracji/wyboru formy
+      prawnej, (2) przeglądu przez prawnika — zwłaszcza w zakresie prawa odstąpienia od umowy
+      przy treściach cyfrowych (art. 38 pkt 13 ustawy o prawach konsumenta) i zasad subskrypcji
+      cyklicznej, (3) ustalenia ostatecznego cennika planu Pro.
+    </div>
+
+    <h2>§1. Postanowienia ogólne</h2>
+    <ol>
+      <li>Niniejszy regulamin ("Regulamin") określa zasady korzystania z aplikacji i usługi DIUBI
+        ("Usługa"), dostępnej poprzez stronę internetową, aplikację mobilną oraz rozszerzenie
+        przeglądarki.</li>
+      <li>Usługodawcą jest <span class="ph">[nazwa podmiotu]</span>, z siedzibą w
+        <span class="ph">[adres]</span>, NIP: <span class="ph">[NIP]</span>,
+        <span class="ph">[KRS/wpis do CEIDG]</span> ("Usługodawca").</li>
+      <li>Kontakt z Usługodawcą: <span class="ph">[e-mail kontaktowy]</span>.</li>
+      <li>Regulamin jest udostępniany nieodpłatnie przed zawarciem umowy i w każdej chwili pod
+        adresem <code>/regulamin.html</code>, w formie umożliwiającej jego pozyskanie,
+        odtwarzanie i utrwalanie.</li>
+    </ol>
+
+    <h2>§2. Czym jest DIUBI</h2>
+    <ol>
+      <li>DIUBI to narzędzie do nauki języków obcych działające na materiałach, które Użytkownik
+        sam wybiera (np. filmy na YouTube, nagrania, podcasty) — tłumaczy je w czasie
+        rzeczywistym, pozwala zapisywać niezrozumiałe słowa i zwroty wraz z kontekstem, a następnie
+        uczy się ich metodą powtórek rozłożonych w czasie (spaced repetition).</li>
+      <li>Tłumaczenia i wyjaśnienia generowane są przy pomocy modeli sztucznej inteligencji
+        (obecnie: OpenAI). Mogą zawierać nieścisłości lub błędy — DIUBI nie gwarantuje
+        100% poprawności tłumaczeń i nie ponosi odpowiedzialności za decyzje podjęte wyłącznie
+        na ich podstawie. Usługa ma charakter edukacyjny, nie jest tłumaczeniem przysięgłym ani
+        profesjonalnym.</li>
+      <li>Korzystanie z materiałów osób trzecich (np. filmów) odbywa się na odpowiedzialność
+        Użytkownika i zgodnie z warunkami platformy, z której pochodzą (np. regulaminem YouTube).
+        DIUBI nie hostuje ani nie redystrybuuje cudzych treści — jedynie przetwarza dźwięk
+        odtwarzany przez Użytkownika w celu wygenerowania tłumaczenia na jego własny użytek.</li>
+    </ol>
+
+    <h2>§3. Konto i rejestracja</h2>
+    <ol>
+      <li>Z części funkcji Usługi można korzystać anonimowo (bez zakładania konta) — dane
+        zapisywane są wówczas lokalnie do urządzenia. Zapisywanie postępów między urządzeniami
+        oraz plan Pro wymagają założenia konta (adres e-mail i hasło).</li>
+      <li>Użytkownik zobowiązuje się podać prawdziwy adres e-mail i zachować poufność hasła.
+        Za działania wykonane przy użyciu danych logowania Użytkownika odpowiada Użytkownik.</li>
+      <li>Usługa przeznaczona jest dla osób, które ukończyły 16 lat. Osoby młodsze mogą korzystać
+        z Usługi wyłącznie za zgodą i pod nadzorem opiekuna prawnego.</li>
+      <li>Użytkownik może w każdej chwili usunąć konto, kontaktując się pod adresem podanym w §1.
+        Usunięcie konta skutkuje usunięciem powiązanych danych zgodnie z Polityką Prywatności.</li>
+    </ol>
+
+    <h2>§4. Plany: Darmowy i Pro</h2>
+    <ol>
+      <li>Plan Darmowy pozwala korzystać z Usługi w ramach dziennego limitu czasu nasłuchu/
+        tłumaczenia. Aktualny limit wyświetlany jest w aplikacji i może być zmieniany przez
+        Usługodawcę — dotyczy to wyłącznie przyszłego wykorzystania, nie zmienia warunków
+        już opłaconego okresu planu Pro.</li>
+      <li>Plan Pro znosi lub znacząco podnosi dzienny limit za opłatą abonamentową w wysokości
+        <span class="ph">[cena] zł / miesiąc</span>, rozliczaną cyklicznie do czasu rezygnacji.</li>
+      <li>Płatności obsługiwane są przez zewnętrznego operatora płatności (Stripe). Usługodawca
+        nie przechowuje danych kart płatniczych Użytkownika.</li>
+      <li>Subskrypcja odnawia się automatycznie na kolejny okres rozliczeniowy, chyba że
+        Użytkownik zrezygnuje przed jego zakończeniem. Rezygnacja możliwa jest z poziomu
+        ustawień konta lub przez kontakt z Usługodawcą.</li>
+      <li>Zgodnie z ustawą o prawach konsumenta, Użytkownikowi będącemu konsumentem przysługuje
+        prawo odstąpienia od umowy zawartej na odległość w terminie 14 dni bez podania przyczyny.
+        <span class="ph">[Do ustalenia z prawnikiem: zakres wyjątku dla treści cyfrowych
+        dostarczanych natychmiast za zgodą konsumenta — art. 38 pkt 13 ustawy o prawach
+        konsumenta — i jak jest on zakomunikowany w procesie zakupu.]</span></li>
+    </ol>
+
+    <h2>§5. Obowiązki Użytkownika</h2>
+    <ol>
+      <li>Użytkownik zobowiązuje się korzystać z Usługi zgodnie z prawem i dobrymi obyczajami,
+        w szczególności nie podejmować prób nieautoryzowanego dostępu do systemów Usługodawcy,
+        nie nadużywać limitów (np. automatyzacją zapytań) ani nie wykorzystywać Usługi do
+        generowania treści niezgodnych z prawem.</li>
+      <li>Usługodawca zastrzega sobie prawo do zawieszenia lub usunięcia konta w przypadku
+        rażącego naruszenia Regulaminu.</li>
+    </ol>
+
+    <h2>§6. Własność intelektualna</h2>
+    <ol>
+      <li>Aplikacja, jej kod, design i marka DIUBI stanowią własność Usługodawcy i podlegają
+        ochronie prawnej.</li>
+      <li>Treści zapisane przez Użytkownika (zwroty, tłumaczenia, notatki) pozostają jego
+        własnością — Usługodawca przetwarza je wyłącznie w celu świadczenia Usługi.</li>
+    </ol>
+
+    <h2>§7. Dane osobowe</h2>
+    <p>Zasady przetwarzania danych osobowych opisane są w osobnym dokumencie:
+      <a href="/polityka-prywatnosci.html">Polityce Prywatności</a>, która stanowi integralne
+      uzupełnienie niniejszego Regulaminu.</p>
+
+    <h2>§8. Odpowiedzialność</h2>
+    <ol>
+      <li>Usługodawca dokłada starań, by Usługa działała nieprzerwanie, nie gwarantuje jednak
+        100% dostępności (np. w czasie prac konserwacyjnych lub awarii dostawców zewnętrznych,
+        w tym dostawcy modeli AI).</li>
+      <li>Usługodawca nie ponosi odpowiedzialności za szkody wynikłe z nieprawidłowego
+        tłumaczenia wygenerowanego przez AI ani z korzystania przez Użytkownika z materiałów
+        osób trzecich.</li>
+      <li>Odpowiedzialność Usługodawcy wobec konsumentów nie jest ograniczona ponad zakres
+        dozwolony bezwzględnie obowiązującymi przepisami prawa.</li>
+    </ol>
+
+    <h2>§9. Reklamacje</h2>
+    <p>Reklamacje dotyczące działania Usługi lub rozliczeń można zgłaszać na adres
+      <span class="ph">[e-mail kontaktowy]</span>. Usługodawca rozpatruje reklamację w terminie
+      14 dni od otrzymania.</p>
+
+    <h2>§10. Zmiany Regulaminu</h2>
+    <p>Usługodawca może zmieniać Regulamin z ważnych przyczyn (zmiana przepisów, zakresu Usługi,
+      cennika). O zmianach Użytkownicy posiadający konto zostaną poinformowani drogą mailową lub
+      w aplikacji z odpowiednim wyprzedzeniem przed ich wejściem w życie.</p>
+
+    <h2>§11. Postanowienia końcowe</h2>
+    <ol>
+      <li>W sprawach nieuregulowanych Regulaminem zastosowanie mają przepisy prawa polskiego,
+        w tym Kodeksu cywilnego i ustawy o prawach konsumenta.</li>
+      <li>Regulamin wchodzi w życie z dniem publikacji pod adresem Usługi.</li>
+    </ol>
+  </div>
+  <script>
+    document.getElementById("lastUpdated").textContent = "stan na " + new Date().toLocaleDateString("pl-PL");
+  </script>
+</body>
+</html>

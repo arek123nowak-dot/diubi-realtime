@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Polityka prywatności — DIUBI</title>
+<meta name="robots" content="noindex" />
+<link rel="icon" type="image/png" href="favicon.png" />
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --border: #2a2f3a; --text: #e8eaed;
+    --muted: #8a92a3; --accent: #4d6bff; --warn: #f5a623;
+    --font-display: "Poppins", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.65;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 32px 20px 80px; }
+  a { color: var(--accent); }
+  h1, h2 { font-family: var(--font-display); }
+  h1 { font-size: 1.6rem; margin: 20px 0 6px; }
+  h2 { font-size: 1.1rem; margin: 32px 0 10px; border-top: 1px solid var(--border); padding-top: 24px; }
+  h2:first-of-type { border-top: none; padding-top: 0; }
+  p, li { color: var(--text); font-size: 0.95rem; }
+  .muted { color: var(--muted); font-size: 0.85rem; }
+  .back { display: inline-block; margin-bottom: 16px; }
+  .draft-banner {
+    background: #3a2a10; border: 1px solid var(--warn); color: #ffd98a;
+    border-radius: 10px; padding: 14px 16px; font-size: 0.88rem; margin: 16px 0 28px;
+  }
+  .ph {
+    background: #3a2a10; color: #ffd98a; border-radius: 4px; padding: 1px 6px;
+    font-size: 0.88em; white-space: nowrap;
+  }
+  table { border-collapse: collapse; width: 100%; font-size: 0.88rem; margin: 10px 0; }
+  th, td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  ol, ul { padding-left: 22px; }
+  li { margin-bottom: 6px; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <a class="back" href="/">← Strona główna</a>
+    <h1>Polityka prywatności DIUBI</h1>
+    <p class="muted">Wersja robocza — <span id="lastUpdated"></span></p>
+
+    <div class="draft-banner">
+      ⚠️ Projekt roboczy. Przed publikacją wymaga uzupełnienia danych administratora
+      (<span class="ph">tak</span>) po zakończeniu rejestracji podmiotu oraz przeglądu prawnego
+      pod kątem RODO (w szczególności: rejestr czynności przetwarzania, ewentualna umowa
+      powierzenia z OpenAI/Stripe jako podmiotami przetwarzającymi).
+    </div>
+
+    <h2>1. Administrator danych</h2>
+    <p>Administratorem danych osobowych jest <span class="ph">[nazwa podmiotu]</span>,
+      <span class="ph">[adres]</span>, NIP: <span class="ph">[NIP]</span>. Kontakt w sprawach
+      ochrony danych: <span class="ph">[e-mail kontaktowy]</span>.</p>
+
+    <h2>2. Jakie dane przetwarzamy</h2>
+    <table>
+      <tr><th>Kategoria</th><th>Przykłady</th><th>Kiedy powstaje</th></tr>
+      <tr><td>Dane konta</td><td>adres e-mail, hash hasła (nigdy samo hasło)</td><td>rejestracja</td></tr>
+      <tr><td>Identyfikator urządzenia</td><td>losowy, anonimowy userId zapisany lokalnie (localStorage)</td><td>pierwsze uruchomienie, nawet bez konta</td></tr>
+      <tr><td>Treści nauki</td><td>zapisane słowa/zwroty, ich tłumaczenia, zdanie-kontekst, postępy w nauce</td><td>gdy Użytkownik zapisuje fragment</td></tr>
+      <tr><td>Fragmenty transkrypcji</td><td>tekst przetłumaczonych zdań powiązany z oglądanym materiałem</td><td>w trakcie sesji nasłuchu</td></tr>
+      <tr><td>Dźwięk (przejściowo)</td><td>audio z mikrofonu/urządzenia, przesyłane do transkrypcji</td><td>w trakcie aktywnej sesji — nie jest trwale zapisywane przez DIUBI</td></tr>
+      <tr><td>Dane rozliczeniowe</td><td>status planu (darmowy/Pro); dane karty obsługuje wyłącznie operator płatności</td><td>zakup planu Pro</td></tr>
+      <tr><td>Zdarzenia produktowe</td><td>np. "ukończono onboarding", "wybrano język" — bez treści, z zamkniętej listy zdarzeń</td><td>korzystanie z aplikacji</td></tr>
+      <tr><td>Dane techniczne</td><td>adres IP w logach serwera (celem bezpieczeństwa/diagnostyki)</td><td>każde żądanie do serwera</td></tr>
+    </table>
+
+    <h2>3. Skąd pochodzą dane</h2>
+    <p>Wyłącznie od Użytkownika — bezpośrednio z jego działań w aplikacji. DIUBI nie kupuje
+      danych od podmiotów trzecich ani nie łączy ich z zewnętrznymi bazami reklamowymi.</p>
+
+    <h2>4. Cele i podstawy prawne przetwarzania</h2>
+    <ul>
+      <li><strong>Świadczenie usługi</strong> (tłumaczenie, zapisywanie postępów, logowanie) —
+        art. 6 ust. 1 lit. b RODO (wykonanie umowy).</li>
+      <li><strong>Rozliczenia planu Pro</strong> — art. 6 ust. 1 lit. b i c RODO (umowa,
+        obowiązki podatkowe/księgowe).</li>
+      <li><strong>Bezpieczeństwo i zapobieganie nadużyciom</strong> (np. limity dzienne,
+        logi techniczne) — art. 6 ust. 1 lit. f RODO (prawnie uzasadniony interes).</li>
+      <li><strong>Ulepszanie produktu</strong> na podstawie zanonimizowanych/zagregowanych
+        zdarzeń produktowych — art. 6 ust. 1 lit. f RODO.</li>
+    </ul>
+
+    <h2>5. Komu udostępniamy dane</h2>
+    <p>Dane nie są sprzedawane. Są przekazywane wyłącznie podmiotom niezbędnym do działania
+      usługi, działającym jako procesorzy na podstawie umowy powierzenia przetwarzania:</p>
+    <ul>
+      <li><strong>OpenAI</strong> (USA) — odbiera fragmenty dźwięku/tekstu wyłącznie w celu
+        wygenerowania transkrypcji, tłumaczenia i wyjaśnień. Transfer poza EOG odbywa się
+        w oparciu o standardowe klauzule umowne dostawcy. <span class="ph">[do potwierdzenia:
+        aktualne warunki przetwarzania danych OpenAI i mechanizm transferu]</span></li>
+      <li><strong>Stripe</strong> — operator płatności planu Pro; przetwarza dane karty
+        płatniczej bezpośrednio, poza infrastrukturą DIUBI.</li>
+      <li><strong>Dostawca hostingu</strong> — przechowuje dane serwera aplikacji.
+        <span class="ph">[nazwa dostawcy hostingu]</span></li>
+    </ul>
+
+    <h2>6. Okres przechowywania</h2>
+    <ul>
+      <li>Dane konta i zapisane treści nauki — do czasu usunięcia konta przez Użytkownika lub
+        <span class="ph">[X miesięcy]</span> nieaktywności.</li>
+      <li>Dźwięk przesyłany do transkrypcji nie jest trwale przechowywany przez DIUBI po
+        zakończeniu przetwarzania; ewentualne przechowywanie po stronie OpenAI podlega jego
+        własnej polityce.</li>
+      <li>Logi techniczne (adresy IP) — maksymalnie <span class="ph">[np. 90 dni]</span>.</li>
+    </ul>
+
+    <h2>7. Prawa Użytkownika</h2>
+    <p>Każdemu Użytkownikowi przysługuje prawo do: dostępu do danych, sprostowania, usunięcia
+      ("prawo do bycia zapomnianym"), ograniczenia przetwarzania, przenoszenia danych oraz
+      sprzeciwu wobec przetwarzania opartego na prawnie uzasadnionym interesie. W celu realizacji
+      tych praw prosimy o kontakt: <span class="ph">[e-mail kontaktowy]</span>. Przysługuje
+      również prawo wniesienia skargi do Prezesa Urzędu Ochrony Danych Osobowych (UODO).</p>
+
+    <h2>8. Pliki cookies i przechowywanie lokalne</h2>
+    <p>DIUBI nie używa plików cookies do celów reklamowych ani śledzących. Aplikacja
+      wykorzystuje <code>localStorage</code> przeglądarki wyłącznie do zapamiętania
+      anonimowego identyfikatora urządzenia i tokenu sesji logowania — dane te pozostają
+      lokalnie na urządzeniu Użytkownika i nie są udostępniane podmiotom trzecim w celach
+      marketingowych.</p>
+
+    <h2>9. Bezpieczeństwo</h2>
+    <p>Hasła przechowywane są wyłącznie w postaci nieodwracalnego skrótu kryptograficznego
+      (z unikalną solą dla każdego konta) — DIUBI nigdy nie zna ani nie przechowuje hasła
+      w postaci jawnej. Komunikacja z aplikacją odbywa się przez połączenie szyfrowane (HTTPS).</p>
+
+    <h2>10. Zautomatyzowane podejmowanie decyzji</h2>
+    <p>DIUBI nie podejmuje wobec Użytkowników zautomatyzowanych decyzji wywołujących skutki
+      prawne ani nie profiluje Użytkowników w rozumieniu art. 22 RODO. Tłumaczenia generowane
+      przez AI są funkcją produktu, nie decyzją dotyczącą Użytkownika.</p>
+
+    <h2>11. Zmiany Polityki</h2>
+    <p>O istotnych zmianach niniejszej Polityki Użytkownicy posiadający konto zostaną
+      poinformowani drogą mailową lub komunikatem w aplikacji.</p>
+  </div>
+  <script>
+    document.getElementById("lastUpdated").textContent = "stan na " + new Date().toLocaleDateString("pl-PL");
+  </script>
+</body>
+</html>
